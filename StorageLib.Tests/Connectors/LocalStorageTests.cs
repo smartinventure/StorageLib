@@ -364,6 +364,74 @@ namespace StorageLib.Tests.Connectors
         }
 
         [TestMethod]
+        [DataRow(OpenFlags.WriteOnly | OpenFlags.Append)]
+        [DataRow(OpenFlags.ReadWrite | OpenFlags.Append)]
+        public async Task WriteAsync_AppendHandleOnExistingFile_WritesAtTheEndWhateverTheOffset(OpenFlags flags)
+        {
+            await _storage.InitializeAsync(string.Empty, _testBaseDir);
+            string realPath = Path.Combine(_testBaseDir, "log.txt");
+            File.WriteAllText(realPath, "first\n");
+
+            IntPtr handle = await _storage.OpenAsync("/log.txt", flags);
+            await WriteTextAsync("/log.txt", handle, 0, "second\n");
+            await WriteTextAsync("/log.txt", handle, 3, "third\n");
+            await _storage.CloseAsync("/log.txt", handle);
+
+            Assert.AreEqual("first\nsecond\nthird\n", File.ReadAllText(realPath));
+        }
+
+        [TestMethod]
+        public async Task OpenAsync_AppendAndCreateOnMissingFile_CreatesItAndAppends()
+        {
+            await _storage.InitializeAsync(string.Empty, _testBaseDir);
+
+            IntPtr handle = await _storage.OpenAsync("/new.log", OpenFlags.WriteOnly | OpenFlags.Create | OpenFlags.Append);
+            await WriteTextAsync("/new.log", handle, 0, "one\n");
+            await WriteTextAsync("/new.log", handle, 0, "two\n");
+            await _storage.CloseAsync("/new.log", handle);
+
+            Assert.AreEqual("one\ntwo\n", File.ReadAllText(Path.Combine(_testBaseDir, "new.log")));
+        }
+
+        [TestMethod]
+        public async Task ReadAsync_ReadWriteAppendHandle_ReadsFromTheGivenOffset()
+        {
+            await _storage.InitializeAsync(string.Empty, _testBaseDir);
+            File.WriteAllText(Path.Combine(_testBaseDir, "data.txt"), "abcdef");
+            const int ReadBytes = 3;
+
+            IntPtr handle = await _storage.OpenAsync("/data.txt", OpenFlags.ReadWrite | OpenFlags.Append);
+            IntPtr buffer = Marshal.AllocHGlobal(ReadBytes);
+            try
+            {
+                int read = await _storage.ReadAsync("/data.txt", handle, 2, ReadBytes, buffer);
+                byte[] bytes = new byte[read];
+                Marshal.Copy(buffer, bytes, 0, read);
+                Assert.AreEqual("cde", Encoding.ASCII.GetString(bytes));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+                await _storage.CloseAsync("/data.txt", handle);
+            }
+        }
+
+        private async Task WriteTextAsync(string path, IntPtr handle, long offset, string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            IntPtr buffer = Marshal.AllocHGlobal(bytes.Length);
+            try
+            {
+                Marshal.Copy(bytes, 0, buffer, bytes.Length);
+                await _storage.WriteAsync(path, handle, offset, bytes.Length, buffer);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        [TestMethod]
         public async Task OpenAsync_ReadOnlyDirectory_ThrowsUnauthorizedAccessException()
         {
             await _storage.InitializeAsync(string.Empty, _testBaseDir);

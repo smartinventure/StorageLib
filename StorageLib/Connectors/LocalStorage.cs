@@ -140,11 +140,10 @@ namespace StorageLib.Connectors
                     mode = FileMode.Create;
                 }
 
+                // FileMode.Append is no use here: .NET refuses it together with read access. Append is kept
+                // by WriteAsync instead, which puts every write of such a handle at the end of the file.
                 if (flags.HasFlag(OpenFlags.Append))
                 {
-                    mode = FileMode.Append;
-                    // For append mode, we need ReadWrite access to support both reading and writing
-                    // FileMode.Append with FileAccess.Write creates a write-only stream which breaks read operations
                     access = FileAccess.ReadWrite;
                 }
 
@@ -280,16 +279,10 @@ namespace StorageLib.Connectors
                     try
                     {
                 using var source = new NativeBufferMemoryManager(buffer, (int)size);
-                if (handle.IsAppendMode)
-                {
-                    // Append mode keeps the stream's own rule that nothing before the old end is overwritten.
-                    handle.Stream.Seek(offset, SeekOrigin.Begin);
-                    await handle.Stream.WriteAsync(source.Memory, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    await RandomAccess.WriteAsync(OperatingSystemHandle(handle.Stream), source.Memory, offset, cancellationToken).ConfigureAwait(false);
-                }
+                SafeFileHandle fileSystemHandle = OperatingSystemHandle(handle.Stream);
+                // An append handle writes at the end, as POSIX O_APPEND does, whatever offset the caller passes.
+                long writeOffset = handle.IsAppendMode ? RandomAccess.GetLength(fileSystemHandle) : offset;
+                await RandomAccess.WriteAsync(fileSystemHandle, source.Memory, writeOffset, cancellationToken).ConfigureAwait(false);
 
 #if DEBUG
                         _logger?.LogTrace("Wrote {Size} bytes to {Path} at offset {Offset}", 
