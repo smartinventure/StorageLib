@@ -139,7 +139,11 @@ public sealed class SshStorage : IStorage
         CancellationToken cancellationToken = default) =>
         AccessHandleAsync(
             fileHandle,
-            handle => SshHandleOperations.ReadAsync(handle, offset, size, buffer, cancellationToken),
+            async (handle, client) =>
+            {
+                Stream source = await handle.GetReadStreamAsync(client, cancellationToken).ConfigureAwait(false);
+                return await SshHandleOperations.ReadAsync(source, offset, size, buffer, cancellationToken).ConfigureAwait(false);
+            },
             cancellationToken);
 
     public Task<int> WriteAsync(
@@ -221,10 +225,25 @@ public sealed class SshStorage : IStorage
 
     public async Task<FileObject> GetFileInfoAsync(string filePath, CancellationToken cancellationToken = default)
     {
+        return await TryGetFileInfoAsync(filePath, cancellationToken).ConfigureAwait(false)
+            ?? throw new FileNotFoundException("The specified path does not exist.", filePath);
+    }
+
+    public async Task<FileObject?> TryGetFileInfoAsync(string filePath, CancellationToken cancellationToken = default)
+    {
         string path = ResolvePath(filePath);
         return await ExecuteAsync(client =>
         {
-            var attributes = client.GetAttributes(path);
+            Renci.SshNet.Sftp.SftpFileAttributes attributes;
+            try
+            {
+                attributes = client.GetAttributes(path);
+            }
+            catch (Renci.SshNet.Common.SftpPathNotFoundException)
+            {
+                return null;
+            }
+
             string virtualPath = SshPath.ToVirtual(_baseFolder, path);
             return SftpOperations.CreateFileObject(
                 this,
@@ -408,9 +427,15 @@ public sealed class SshStorage : IStorage
         }
     }
 
-    private async Task<TResult> AccessHandleAsync<TResult>(
+    private Task<TResult> AccessHandleAsync<TResult>(
         IntPtr fileHandle,
         Func<SshFileHandle, Task<TResult>> operation,
+        CancellationToken cancellationToken) =>
+        AccessHandleAsync(fileHandle, (handle, _) => operation(handle), cancellationToken);
+
+    private async Task<TResult> AccessHandleAsync<TResult>(
+        IntPtr fileHandle,
+        Func<SshFileHandle, SftpClient, Task<TResult>> operation,
         CancellationToken cancellationToken)
     {
         if (!_handles.TryGetValue(fileHandle, out SshFileHandle? handle))
@@ -429,7 +454,8 @@ public sealed class SshStorage : IStorage
             await _clientLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return await operation(handle).ConfigureAwait(false);
+                SftpClient client = _client ?? throw new InvalidOperationException("SFTP storage is not initialized.");
+                return await operation(handle, client).ConfigureAwait(false);
             }
             finally
             {

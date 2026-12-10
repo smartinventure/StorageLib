@@ -185,6 +185,9 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
     public Task<FileObject> GetFileInfoAsync(string filePath, CancellationToken cancellationToken = default) =>
         GetStorage().GetFileInfoAsync(filePath, cancellationToken);
 
+    public Task<FileObject?> TryGetFileInfoAsync(string filePath, CancellationToken cancellationToken = default) =>
+        GetStorage().TryGetFileInfoAsync(filePath, cancellationToken);
+
     public Task DeleteAsync(string filePath, CancellationToken cancellationToken = default) =>
         GetStorage().DeleteAsync(filePath, cancellationToken);
 
