@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StorageLib.Abstractions;
 using StorageLib.Connectors;
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
@@ -239,6 +240,80 @@ namespace StorageLib.Tests.Connectors
             Assert.AreEqual("moved", await ReadFileTextAsync("/dst/f.txt"));
             Assert.AreEqual("gee-more", await ReadFileTextAsync("/dst/g.txt"));
             Assert.IsFalse(await _storage.FileExistsAsync("/src/g.txt"));
+        }
+
+        [TestMethod]
+        public async Task WriteThroughTheHandlesStream_IsCommittedOnClose()
+        {
+            await CreateFileAsync("/a.txt", "original");
+            IntPtr handle = await _storage.OpenAsync("/a.txt", OpenFlags.ReadWrite);
+            Stream stream = FileHandle.FromContext(handle)!.Stream;
+
+            stream.Position = 0;
+            stream.Write(Encoding.UTF8.GetBytes("DIRECT"));
+            await _storage.CloseAsync("/a.txt", handle);
+
+            Assert.AreEqual("DIRECTal", await ReadFileTextAsync("/a.txt"));
+        }
+
+        [TestMethod]
+        public async Task EveryWritePathOnTheHandlesStream_IsCommittedOnClose()
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes("Z");
+            var writes = new (string Name, Func<Stream, Task> Write)[]
+            {
+                ("Write(byte[])", s => { s.Write(bytes, 0, 1); return Task.CompletedTask; }),
+                ("Write(span)", s => { s.Write(new ReadOnlySpan<byte>(bytes)); return Task.CompletedTask; }),
+                ("WriteByte", s => { s.WriteByte(bytes[0]); return Task.CompletedTask; }),
+                ("WriteAsync(byte[])", s => s.WriteAsync(bytes, 0, 1)),
+                ("WriteAsync(memory)", async s => await s.WriteAsync(new ReadOnlyMemory<byte>(bytes))),
+                ("BeginWrite", s => Task.Factory.FromAsync(s.BeginWrite(bytes, 0, 1, null, null), s.EndWrite)),
+            };
+
+            foreach (var (name, write) in writes)
+            {
+                string path = "/w-" + name.Replace("(", "-").Replace(")", "").Replace("[", "").Replace("]", "") + ".txt";
+                await CreateFileAsync(path, "abc");
+                IntPtr handle = await _storage.OpenAsync(path, OpenFlags.ReadWrite);
+                Stream stream = FileHandle.FromContext(handle)!.Stream;
+                stream.Position = 0;
+                await write(stream);
+                await _storage.CloseAsync(path, handle);
+
+                Assert.AreEqual("Zbc", await ReadFileTextAsync(path), name);
+            }
+        }
+
+        [TestMethod]
+        public async Task SetLengthThroughTheHandlesStream_IsCommittedOnClose()
+        {
+            await CreateFileAsync("/a.txt", "original");
+            IntPtr handle = await _storage.OpenAsync("/a.txt", OpenFlags.ReadWrite);
+
+            FileHandle.FromContext(handle)!.Stream.SetLength(3);
+            await _storage.CloseAsync("/a.txt", handle);
+
+            Assert.AreEqual("ori", await ReadFileTextAsync("/a.txt"));
+        }
+
+        [TestMethod]
+        public async Task OpenWithCreate_NoWrites_CloseLeavesAnEmptyFile()
+        {
+            IntPtr handle = await _storage.OpenAsync("/new.txt", OpenFlags.Create | OpenFlags.ReadWrite);
+            await _storage.CloseAsync("/new.txt", handle);
+
+            Assert.AreEqual(0, (await _storage.ReadFileAsync("/new.txt")).Length);
+        }
+
+        [TestMethod]
+        public async Task OpenWithTruncate_NoWrites_CloseLeavesAnEmptyFile()
+        {
+            await CreateFileAsync("/a.txt", "original");
+            IntPtr handle = await _storage.OpenAsync("/a.txt", OpenFlags.Truncate | OpenFlags.ReadWrite);
+            await _storage.CloseAsync("/a.txt", handle);
+
+            Assert.AreEqual(0, (await _storage.ReadFileAsync("/a.txt")).Length);
+            Assert.AreEqual(0, (await _storage.GetFileInfoAsync("/a.txt")).Size);
         }
     }
 }

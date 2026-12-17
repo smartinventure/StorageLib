@@ -185,7 +185,8 @@ namespace StorageLib.Connectors
                     Stream? fileStream = null;
                     if (!fileObject.IsDirectory)
                     {
-                        fileStream = new MemoryStream();
+                        var trackedStream = new ChangeTrackingMemoryStream();
+                        fileStream = trackedStream;
                         if (fileObject.Bytes != null)
                         {
                             // Write existing bytes to the stream
@@ -207,6 +208,9 @@ namespace StorageLib.Connectors
                             }
                         }
                     }
+
+                    // What was loaded into the stream is not a change by the handle
+                    (fileStream as ChangeTrackingMemoryStream)?.ClearChanged();
 
                     // Determine if this handle should be read-only
                     bool isReadAccess = flags.HasFlag(OpenFlags.ReadOnly) || flags.HasFlag(OpenFlags.ReadWrite);
@@ -438,7 +442,6 @@ namespace StorageLib.Connectors
                         
                         // Set new length (MemoryStream automatically zero-fills)
                         handle.Stream.SetLength(newAllocationSize);
-                    (handle as MemoryFileHandle)?.MarkChanged();
                         
                         // Restore original position
                         handle.Stream.Seek(oldPosition, SeekOrigin.Begin);
@@ -448,7 +451,6 @@ namespace StorageLib.Connectors
                         // Even with KEEP_SIZE, we need to ensure space is available
                         long oldPosition = handle.Stream.Position;
                         handle.Stream.SetLength(newAllocationSize);
-                    (handle as MemoryFileHandle)?.MarkChanged();
                         handle.Stream.Seek(oldPosition, SeekOrigin.Begin);
                     }
                     
