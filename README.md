@@ -51,9 +51,12 @@ the table says no, the destination is removed first and can be missing, or lost,
 
 SshStorage reaches the SFTP requests that act on a link itself (LSTAT, REMOVE, RMDIR, RENAME, posix-rename) through
 SSH.NET's internal SFTP session, by reflection that survives trimming and Native AOT. If that binding is unavailable
-(an SSH.NET version that changed it), SshStorage sends the same requests through the parent folder's directory
-listing instead: links are still acted on themselves, each request lists the folder once, and an overwriting move is
-never atomic. The package depends on SSH.NET `[2026.0.1, 2026.1)`, the versions the binding is tested with.
+(an SSH.NET version that changed it), SshStorage logs a warning once and sends the same requests through the parent
+folder's directory listing instead: each request lists the folder once, and an overwriting move is never atomic. Links
+are acted on themselves where READDIR reports a link as a link (OpenSSH, rclone). A server whose READDIR follows links
+shows a link to a directory as a directory; every entry listed as a directory is checked with REALPATH, and a delete
+or overwrite that would go through such a link throws IOException instead. The package depends on SSH.NET
+`[2026.0.1, 2026.1)`; only 2026.0.1 is tested, and the range keeps a minor update from being picked up untested.
 
 Handles of a storage may be used from several threads at once, and a handle number is not given out again while a
 call can still find the old handle under it. A writable SFTP handle follows renames made through the same storage
@@ -72,9 +75,12 @@ Tools/AotSmoke/run-aot-smoke.sh openssh --listing   # the same through the listi
 Tools/AotSmoke/run-aot-smoke.sh rclone-links     # rclone serve sftp --links (also: rclone, rclone-storage)
 ```
 
-It needs `ssh-keygen` and `sshd` (OpenSSH) or `rclone` on the PATH; `DOTNET`, `RCLONE`, `SSHD` and `TMPDIR` override
-the defaults. Everything goes into a new folder under `TMPDIR`; `~/.ssh` and any system sshd are not touched, and the
-server is stopped when the script ends. Exit code 0 means every check passed.
+It needs `python3`, and `ssh-keygen` and `sshd` (OpenSSH) or `rclone`, on the PATH; `DOTNET`, `RCLONE`, `SSHD` and
+`TMPDIR` override the defaults. Everything, including the throwaway keys and passwords, goes into a new folder under
+`TMPDIR`, which is removed when the script ends (`KEEP_SMOKE_DIR=1` keeps it); `~/.ssh` and any system sshd are not
+touched, and the server is stopped. Passwords are passed through the environment, not the command line. The run fails
+if the publish reports any IL warning or, unless `--listing` is given, if the SFTP session binding did not survive.
+Exit code 0 means every check passed.
 
 ## License
 
