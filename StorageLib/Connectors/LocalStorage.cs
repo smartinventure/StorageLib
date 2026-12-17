@@ -778,27 +778,26 @@ namespace StorageLib.Connectors
         }
 
         /// <summary>
-        /// Internal method to move a file
+        /// Internal method to move a file. With <paramref name="overwrite"/>, an existing destination file is replaced
+        /// in one step (rename(2) on POSIX, MoveFileEx with MOVEFILE_REPLACE_EXISTING on Windows): it is never missing
+        /// in between, and a move that fails leaves it as it was. A link at the destination is replaced itself, not
+        /// the file it points to.
         /// </summary>
         private void MoveFileInternal(string realSourcePath, string realDestPath, bool overwrite)
         {
-            if (overwrite && File.Exists(realDestPath))
-            {
-                File.Delete(realDestPath);
-            }
-            
             // Ensure destination directory exists
             string? destDir = Path.GetDirectoryName(realDestPath);
             if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
             {
                 Directory.CreateDirectory(destDir);
             }
-            
-            File.Move(realSourcePath, realDestPath);
+
+            File.Move(realSourcePath, realDestPath, overwrite);
         }
 
         /// <summary>
-        /// Internal method to move a directory
+        /// Internal method to move a directory. Overwriting is not atomic here: the destination is deleted first
+        /// (a link there is removed itself, not what it points to), then the directory is moved.
         /// </summary>
         private void MoveDirectoryInternal(string realSourcePath, string realDestPath, bool overwrite)
         {
