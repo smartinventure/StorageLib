@@ -14,6 +14,7 @@ public sealed class SshStorage : IStorage
     private readonly SemaphoreSlim _clientLock = new(1, 1);
     private readonly ILogger<SshStorage>? _logger;
     private readonly Func<SftpClient, ISftpExactPathRequests> _requestsFor;
+    private int _hasWarnedOfListingRequests;
     private SftpClient? _client;
     private long _nextHandle;
     private bool _isDisposed;
@@ -210,7 +211,7 @@ public sealed class SshStorage : IStorage
         string resolved = ResolvePath(path);
         await ExecuteAsync(client =>
         {
-            SftpEntryOperations.DeleteDirectory(client, _requestsFor(client), resolved, cancellationToken);
+            SftpEntryOperations.DeleteDirectory(client, RequestsFor(client), resolved, cancellationToken);
             ForEachOpenHandle(handle => handle.ForgetName(resolved));
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -251,7 +252,7 @@ public sealed class SshStorage : IStorage
         string path = ResolvePath(filePath);
         await ExecuteAsync(client =>
         {
-            if (SftpEntryOperations.DeleteFile(_requestsFor(client), path))
+            if (SftpEntryOperations.DeleteFile(RequestsFor(client), path))
             {
                 ForEachOpenHandle(handle => handle.ForgetName(path));
             }
@@ -269,7 +270,7 @@ public sealed class SshStorage : IStorage
         await ExecuteAsync(client =>
         {
             bool isReplaced = SftpEntryOperations.Move(
-                client, _requestsFor(client), source, destination, overwrite, cancellationToken);
+                client, RequestsFor(client), source, destination, overwrite, cancellationToken);
             // Handles open on the replaced destination keep their file, but its name now belongs to the source.
             ForEachOpenHandle(handle =>
             {
@@ -281,6 +282,20 @@ public sealed class SshStorage : IStorage
                 handle.FollowRename(source, destination);
             });
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The exact-path requests for <paramref name="client"/>; warns once when they fall back to listings.</summary>
+    private ISftpExactPathRequests RequestsFor(SftpClient client)
+    {
+        ISftpExactPathRequests requests = _requestsFor(client);
+        if (requests is SftpListingRequests && Interlocked.Exchange(ref _hasWarnedOfListingRequests, 1) == 0)
+        {
+            _logger?.LogWarning(
+                "SSH.NET's SFTP session cannot be reached; SFTP deletes and moves go through directory listings, " +
+                "and overwriting moves are not atomic");
+        }
+
+        return requests;
     }
 
     public Task CreateDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default) =>

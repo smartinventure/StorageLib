@@ -120,7 +120,8 @@ internal static class SftpEntryOperations
 
             string child = $"{path.TrimEnd('/')}/{entry.Name}";
             // READDIR reports entries as lstat does on OpenSSH, so a link is not a directory here. A server that
-            // follows links in READDIR is caught by asking LSTAT before descending.
+            // follows links in READDIR is caught by LStat before descending: through the session it is LSTAT, through
+            // the listing fallback it refuses an entry whose REALPATH is not its own path.
             if (entry.IsDirectory && requests.LStat(child).IsDirectory)
             {
                 DeleteTree(client, requests, child, cancellationToken);

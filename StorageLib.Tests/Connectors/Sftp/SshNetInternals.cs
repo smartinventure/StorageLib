@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Extensions.Logging;
 using Renci.SshNet;
 using Renci.SshNet.Sftp;
 using StorageLib.Connectors;
@@ -27,22 +28,29 @@ public static class SshNetInternals
     public static Type SessionInterface { get; } = SshNet.GetType("Renci.SshNet.Sftp.ISftpSession", throwOnError: true)!;
 
     /// <summary>An <see cref="SshStorage"/> whose SFTP connection is <paramref name="server"/>.</summary>
-    public static SshStorage CreateStorage(FakeSftpServer server, string baseFolder = "/") =>
-        CreateStorage(server, baseFolder, SftpExactPathRequests.For);
+    public static SshStorage CreateStorage(
+        FakeSftpServer server,
+        string baseFolder = "/",
+        ILogger<SshStorage>? logger = null) =>
+        CreateStorage(server, baseFolder, SftpExactPathRequests.For, logger);
 
     /// <summary>
     /// An <see cref="SshStorage"/> on <paramref name="server"/> that sends exact-path requests through directory
     /// listings, as it does when the reflection binding is unavailable (a trimmed build, another SSH.NET version).
     /// </summary>
-    public static SshStorage CreateListingStorage(FakeSftpServer server, string baseFolder = "/") =>
-        CreateStorage(server, baseFolder, client => new SftpListingRequests(client));
+    public static SshStorage CreateListingStorage(
+        FakeSftpServer server,
+        string baseFolder = "/",
+        ILogger<SshStorage>? logger = null) =>
+        CreateStorage(server, baseFolder, client => new SftpListingRequests(client), logger);
 
     private static SshStorage CreateStorage(
         FakeSftpServer server,
         string baseFolder,
-        Func<SftpClient, ISftpExactPathRequests> requestsFor)
+        Func<SftpClient, ISftpExactPathRequests> requestsFor,
+        ILogger<SshStorage>? logger)
     {
-        var storage = new SshStorage(requestsFor) { BaseFolderOrContainer = baseFolder };
+        var storage = new SshStorage(requestsFor, logger) { BaseFolderOrContainer = baseFolder };
         typeof(SshStorage).GetField("_client", Instance)!.SetValue(storage, CreateClient(server));
         return storage;
     }

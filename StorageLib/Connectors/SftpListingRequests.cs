@@ -8,8 +8,10 @@ namespace StorageLib.Connectors;
 /// Exact-path SFTP requests without reflection, for when <see cref="SftpSessionRequests"/> cannot bind. Each request
 /// lists the parent folder and acts on the entry by name: READDIR reports entries as lstat does on OpenSSH, and
 /// <see cref="ISftpFile.Delete"/> and <see cref="ISftpFile.MoveTo"/> send REMOVE, RMDIR and RENAME for the entry's
-/// own name without making it canonical, so a link is acted on itself. This costs one listing per request, and an
-/// existing destination cannot be replaced in one step.
+/// own name without making it canonical, so a link is acted on itself. A server whose READDIR follows links shows a
+/// link to a directory as a directory; every entry listed as a directory is therefore checked with REALPATH, and
+/// <see cref="LStat"/> throws <see cref="IOException"/> for a link. This costs one listing per request (and a
+/// REALPATH per directory), and an existing destination cannot be replaced in one step.
 /// </summary>
 internal sealed class SftpListingRequests : ISftpExactPathRequests
 {
@@ -36,8 +38,22 @@ internal sealed class SftpListingRequests : ISftpExactPathRequests
         }
     }
 
-    // The root has no parent to list, and it is never a link.
-    public SftpFileAttributes LStat(string path) => IsRoot(path) ? _client.GetAttributes(Root) : Find(path).Attributes;
+    public SftpFileAttributes LStat(string path)
+    {
+        // The root has no parent to list, and it is never a link.
+        if (IsRoot(path))
+        {
+            return _client.GetAttributes(Root);
+        }
+
+        ISftpFile entry = Find(path);
+        if (entry.IsDirectory)
+        {
+            EnsureNotLink(entry);
+        }
+
+        return entry.Attributes;
+    }
 
     public void Remove(string path)
     {
@@ -77,6 +93,27 @@ internal sealed class SftpListingRequests : ISftpExactPathRequests
         return _client.ListDirectory(ParentOf(path))
                    .FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.Ordinal))
                ?? throw new SftpPathNotFoundException("No such file");
+    }
+
+    /// <summary>
+    /// A server whose READDIR follows links lists a link to a directory as a directory, and deleting or replacing it
+    /// as one would empty what it points to. REALPATH resolves the last name as well: a real directory comes back
+    /// under the name it was listed with, a link under its target's. Refuses rather than act through a link.
+    /// </summary>
+    private void EnsureNotLink(ISftpFile entry)
+    {
+        string canonical = _client.Get(entry.FullName).FullName;
+        if (!string.Equals(Normalize(canonical), Normalize(entry.FullName), StringComparison.Ordinal))
+        {
+            throw new IOException(
+                "The SFTP server lists a symbolic link as a directory; refusing to delete or replace through it.");
+        }
+    }
+
+    private static string Normalize(string path)
+    {
+        string collapsed = string.Join(Separator, path.Split(Separator, StringSplitOptions.RemoveEmptyEntries));
+        return Separator + collapsed;
     }
 
     private static string ParentOf(string path) => SshPath.GetParent(path) ?? Root;

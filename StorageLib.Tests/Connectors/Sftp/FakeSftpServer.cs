@@ -22,6 +22,11 @@ public sealed class FakeSftpServer
 
     public FakePosixRename PosixRenameSupport { get; set; } = FakePosixRename.Supported;
 
+    /// <summary>
+    /// Makes READDIR report a link as what it points to (stat rather than lstat), as some servers do. OpenSSH does not.
+    /// </summary>
+    public bool IsListingFollowingLinks { get; set; }
+
     public List<string> Requests { get; } = [];
 
     public void AddDirectory(string path) => Add(path, FakeSftpNode.Directory());
@@ -175,12 +180,18 @@ public sealed class FakeSftpServer
             }
 
             return ChildKeys(key)
-                .Select(child => new KeyValuePair<string, FakeSftpNode>(NameOf(child), _entries[child]))
+                .Select(child => new KeyValuePair<string, FakeSftpNode>(NameOf(child), ListedNode(child)))
                 .Prepend(new KeyValuePair<string, FakeSftpNode>("..", node))
                 .Prepend(new KeyValuePair<string, FakeSftpNode>(".", node))
                 .ToArray();
         }
     }
+
+    private FakeSftpNode ListedNode(string key) =>
+        IsListingFollowingLinks && TryResolve(key, followLast: true, out string target) &&
+        _entries.TryGetValue(target, out FakeSftpNode? node)
+            ? node
+            : _entries[key];
 
     /// <summary>Opens a file, following links, creating or truncating it as asked.</summary>
     public FakeSftpNode Open(string path, bool create, bool exclusive, bool truncate)
