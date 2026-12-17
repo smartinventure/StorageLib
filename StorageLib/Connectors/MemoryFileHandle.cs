@@ -19,12 +19,19 @@ internal sealed class MemoryFileHandle : FileHandle
     /// <summary>The file this handle opened.</summary>
     public FileObject File { get; }
 
+    /// <summary>True when the handle changed its content since it was opened or last committed.</summary>
+    public bool HasUncommittedChanges { get; private set; }
+
+    /// <summary>Records that the handle changed its content (a write, truncate or allocation).</summary>
+    public void MarkChanged() => HasUncommittedChanges = true;
+
     /// <summary>Copies the handle's private content into the file it opened.</summary>
     public void CommitToFile()
     {
         if (Stream is not MemoryStream memoryStream)
             return;
 
+        HasUncommittedChanges = false;
         File.Bytes = memoryStream.ToArray();
         File.Size = File.Bytes.Length;
         File.LastModified = DateTime.Now;

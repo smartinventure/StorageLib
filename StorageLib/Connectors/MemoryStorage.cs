@@ -253,7 +253,7 @@ namespace StorageLib.Connectors
                 }
 
                 // If this was a writable handle, update the file's bytes
-                if (!handle.IsReadOnly && handle is MemoryFileHandle memoryHandle)
+                if (handle is MemoryFileHandle { IsReadOnly: false, HasUncommittedChanges: true } memoryHandle)
                 {
                     memoryHandle.CommitToFile();
                     _logger?.LogDebug("Updated file content for: {Path}, Size: {Size}", handle.Path, memoryHandle.File.Size);
@@ -372,7 +372,7 @@ namespace StorageLib.Connectors
                         .ConfigureAwait(false);
 
                         // Update the file object with the new bytes
-                        (handle as MemoryFileHandle)?.CommitToFile();
+                        CommitChange(handle);
                         
 #if DEBUG
                         _logger?.LogTrace("Wrote {BytesWritten} bytes to {Path} at offset {Offset}", size, handle.Path, offset);
@@ -438,6 +438,7 @@ namespace StorageLib.Connectors
                         
                         // Set new length (MemoryStream automatically zero-fills)
                         handle.Stream.SetLength(newAllocationSize);
+                    (handle as MemoryFileHandle)?.MarkChanged();
                         
                         // Restore original position
                         handle.Stream.Seek(oldPosition, SeekOrigin.Begin);
@@ -447,6 +448,7 @@ namespace StorageLib.Connectors
                         // Even with KEEP_SIZE, we need to ensure space is available
                         long oldPosition = handle.Stream.Position;
                         handle.Stream.SetLength(newAllocationSize);
+                    (handle as MemoryFileHandle)?.MarkChanged();
                         handle.Stream.Seek(oldPosition, SeekOrigin.Begin);
                     }
                     
@@ -467,6 +469,14 @@ namespace StorageLib.Connectors
             }
         }
         
+        private static void CommitChange(FileHandle handle)
+        {
+            if (handle is not MemoryFileHandle memoryHandle)
+                return;
+            memoryHandle.MarkChanged();
+            memoryHandle.CommitToFile();
+        }
+
         /// <summary>
         /// Read file data into a byte array asynchronously
         /// </summary>
@@ -1065,7 +1075,7 @@ namespace StorageLib.Connectors
                 // No manual null byte filling needed for MemoryStream
                 
                 // Update the file object with the new data
-                (handle as MemoryFileHandle)?.CommitToFile();
+                CommitChange(handle);
                 
 #if DEBUG
                 _logger?.LogTrace("Truncated file {Path} to size {Size}", handle.Path, size);

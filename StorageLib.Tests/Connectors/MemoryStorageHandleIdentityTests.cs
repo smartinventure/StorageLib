@@ -188,5 +188,57 @@ namespace StorageLib.Tests.Connectors
 
             Assert.AreEqual("onetwo", await ReadFileTextAsync("/e/f.txt"));
         }
+
+        [TestMethod]
+        public async Task HandleThatNeverWrote_DoesNotCommitItsSnapshotOnClose()
+        {
+            await CreateFileAsync("/a.txt", "original");
+            IntPtr readerHandle = await _storage.OpenAsync("/a.txt", OpenFlags.ReadWrite);
+            IntPtr writerHandle = await _storage.OpenAsync("/a.txt", OpenFlags.ReadWrite);
+            await WriteAsync("/a.txt", writerHandle, 0, "WRITTEN!");
+            await _storage.CloseAsync("/a.txt", writerHandle);
+
+            await _storage.FlushAsync("/a.txt", readerHandle);
+            await _storage.CloseAsync("/a.txt", readerHandle);
+
+            Assert.AreEqual("WRITTEN!", await ReadFileTextAsync("/a.txt"));
+        }
+
+        [TestMethod]
+        public async Task HandleThatNeverWrote_DoesNotCommitItsSnapshotOnCloseAllHandles()
+        {
+            await CreateFileAsync("/a.txt", "original");
+            IntPtr readerHandle = await _storage.OpenAsync("/a.txt", OpenFlags.ReadWrite);
+            IntPtr writerHandle = await _storage.OpenAsync("/a.txt", OpenFlags.ReadWrite);
+            await WriteAsync("/a.txt", writerHandle, 0, "WRITTEN!");
+
+            await _storage.CloseAllHandlesAsync();
+
+            Assert.AreEqual("WRITTEN!", await ReadFileTextAsync("/a.txt"));
+            Assert.IsNotNull(readerHandle);
+        }
+
+        [TestMethod]
+        public async Task OverwritingDirectoryMove_HandlesInsideTheReplacedDirectoryLeaveTheNewFileAlone()
+        {
+            await _storage.CreateDirectoryAsync("/src");
+            await CreateFileAsync("/src/f.txt", "moved");
+            await CreateFileAsync("/src/g.txt", "gee");
+            await _storage.CreateDirectoryAsync("/dst");
+            await CreateFileAsync("/dst/f.txt", "victim");
+            IntPtr victimHandle = await _storage.OpenAsync("/dst/f.txt", OpenFlags.ReadWrite);
+            IntPtr movedHandle = await _storage.OpenAsync("/src/g.txt", OpenFlags.ReadWrite);
+
+            await _storage.MoveAsync("/src", "/dst", true);
+
+            await WriteAsync("/dst/f.txt", victimHandle, 0, "STALE!");
+            await _storage.CloseAsync("/dst/f.txt", victimHandle);
+            await WriteAsync("/src/g.txt", movedHandle, 3, "-more");
+            await _storage.CloseAsync("/src/g.txt", movedHandle);
+
+            Assert.AreEqual("moved", await ReadFileTextAsync("/dst/f.txt"));
+            Assert.AreEqual("gee-more", await ReadFileTextAsync("/dst/g.txt"));
+            Assert.IsFalse(await _storage.FileExistsAsync("/src/g.txt"));
+        }
     }
 }

@@ -78,7 +78,9 @@
   working on the file's own content, and nothing it does (write, truncate, flush, close, CloseAllHandlesAsync)
   changes the file now at that path. In 2.3.0 and before, a handle copied its whole content into whichever file
   had the path it was opened with, so a stale handle overwrote a new file, and writes after a move were lost.
-  Open handles on one file still keep separate content, as before.
+  Open handles on one file still keep separate content, the last to write winning, as before; but a handle
+  that never wrote or truncated no longer writes its open-time content back when it is closed, so it cannot
+  undo another handle's writes.
 
 2.3.0:
 - LocalStorage / MemoryStorage: the handle table is safe for concurrent use. While other files were opened
