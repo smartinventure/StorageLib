@@ -219,7 +219,8 @@ public sealed class SshStorage : IStorage
         string resolved = ResolvePath(path);
         await ExecuteAsync(client =>
         {
-            SftpOperations.DeleteDirectoryRecursive(client, resolved, cancellationToken);
+            SftpEntryOperations.DeleteDirectory(client, SftpExactPathRequests.For(client), resolved, cancellationToken);
+            ForEachOpenHandle(handle => handle.ForgetName(resolved));
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -259,9 +260,9 @@ public sealed class SshStorage : IStorage
         string path = ResolvePath(filePath);
         await ExecuteAsync(client =>
         {
-            if (client.Exists(path))
+            if (SftpEntryOperations.DeleteFile(SftpExactPathRequests.For(client), path))
             {
-                client.DeleteFile(path);
+                ForEachOpenHandle(handle => handle.ForgetName(path));
             }
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -276,25 +277,18 @@ public sealed class SshStorage : IStorage
         string destination = ResolvePath(destinationFilePath);
         await ExecuteAsync(client =>
         {
-            if (client.Exists(destination))
+            bool isReplaced = SftpEntryOperations.Move(
+                client, SftpExactPathRequests.For(client), source, destination, overwrite, cancellationToken);
+            // Handles open on the replaced destination keep their file, but its name now belongs to the source.
+            ForEachOpenHandle(handle =>
             {
-                if (!overwrite)
+                if (isReplaced)
                 {
-                    throw new IOException("The SFTP destination already exists.");
+                    handle.ForgetName(destination);
                 }
 
-                var attributes = client.GetAttributes(destination);
-                if (attributes.IsDirectory)
-                {
-                    SftpOperations.DeleteDirectoryRecursive(client, destination, cancellationToken);
-                }
-                else
-                {
-                    client.DeleteFile(destination);
-                }
-            }
-
-            client.RenameFile(source, destination);
+                handle.FollowRename(source, destination);
+            });
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -511,6 +505,18 @@ public sealed class SshStorage : IStorage
         await ExecuteAsync(
             client => SftpOperations.CreateDirectoryPath(client, path),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="update"/> on every open handle. Called while the client lock is held, as reads that
+    /// open a file by a handle's name are, so a read never sees a name halfway through a change.
+    /// </summary>
+    private void ForEachOpenHandle(Action<SshFileHandle> update)
+    {
+        foreach (SshFileHandle handle in _handles.Values)
+        {
+            update(handle);
+        }
     }
 
     private string ResolvePath(string path)
