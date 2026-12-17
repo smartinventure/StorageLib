@@ -56,6 +56,17 @@ public class LocalStorageLinkTests
     }
 
     [TestMethod]
+    public async Task DeleteAsync_PathIsDanglingLink_RemovesTheLink()
+    {
+        File.CreateSymbolicLink(InBase("dangling"), Path.Combine(_outsideFolder, "missing.txt"));
+        using LocalStorage storage = await CreateStorageAsync();
+
+        await storage.DeleteAsync("/dangling");
+
+        Assert.IsFalse(Exists(InBase("dangling")));
+    }
+
+    [TestMethod]
     public async Task DeleteAsync_PathIsLinkToDirectory_KeepsTheTarget()
     {
         Directory.CreateSymbolicLink(InBase("dirlink"), _outsideFolder);
