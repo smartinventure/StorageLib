@@ -17,9 +17,7 @@ internal static class RcloneConfiguration
 
         try
         {
-            return JsonSerializer.Deserialize<RcloneConnectionOptions>(
-                connectionString,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            return JsonSerializer.Deserialize(connectionString, RcloneJsonContext.Default.RcloneConnectionOptions)
                 ?? throw new ArgumentException("Rclone connection JSON cannot be null.", nameof(connectionString));
         }
         catch (JsonException exception)
