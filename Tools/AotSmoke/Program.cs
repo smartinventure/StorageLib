@@ -5,14 +5,19 @@ using StorageLib.Connectors;
 
 // Usage: StorageLib.AotSmoke <connection string: sftp://... for SshStorage, rclone options JSON for RcloneStorage> <base folder on the server> <that folder on this machine>
 //                            <folder outside it on this machine> [--expect-atomic] [--no-links] [--listing]
+// A connection of "-" is read from the environment variable STORAGELIB_SMOKE_CONNECTION, so that a password in it does
+// not show in the process list.
+// The run fails unless the SFTP session binding survived Native AOT (not checked with --listing).
 // --no-links skips the checks on symbolic links, for servers that do not show them.
 // --listing makes SshStorage send its exact-path requests through directory listings, the fallback it uses when the
-// reflection binding to SSH.NET's SFTP session is unavailable.
+// reflection binding to SSH.NET's SFTP session is unavailable. SshStorage only.
 // Exit code 0 when every check passed. Each check prints PASS or FAIL; INFO lines do not count.
 const int AtomicityMoves = 300;
 const string ExpectAtomicOption = "--expect-atomic";
 const string NoLinksOption = "--no-links";
 const string ListingOption = "--listing";
+const string ConnectionFromEnvironment = "-";
+const string ConnectionVariable = "STORAGELIB_SMOKE_CONNECTION";
 
 if (args.Length < 4)
 {
@@ -20,18 +25,35 @@ if (args.Length < 4)
     return 2;
 }
 
-string connection = args[0];
+string connection = args[0] == ConnectionFromEnvironment
+    ? Environment.GetEnvironmentVariable(ConnectionVariable) ?? string.Empty
+    : args[0];
 string serverBase = args[1];
 string served = args[2];
 string outside = args[3];
 bool expectAtomic = args.Contains(ExpectAtomicOption);
 bool canShowLinks = !args.Contains(NoLinksOption);
 bool useListing = args.Contains(ListingOption);
+bool isRclone = connection.TrimStart().StartsWith('{');
 int failures = 0;
 
+if (isRclone && useListing)
+{
+    Console.Error.WriteLine($"{ListingOption} applies to SshStorage only: RcloneStorage creates its own.");
+    return 2;
+}
+
 Console.WriteLine($"Native AOT: {!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported}");
-Console.WriteLine($"SFTP session binding: {SftpSessionRequests.IsSupported}");
-using IStorage storage = connection.TrimStart().StartsWith('{') ? new RcloneStorage()
+if (useListing)
+{
+    Console.WriteLine($"INFO: SFTP session binding available: {SftpSessionRequests.IsSupported} (not used)");
+}
+else
+{
+    Check(SftpSessionRequests.IsSupported, "the SFTP session binding survived Native AOT");
+}
+
+using IStorage storage = isRclone ? new RcloneStorage()
     : useListing ? new SshStorage(client => new SftpListingRequests(client))
     : new SshStorage();
 Console.WriteLine($"Storage: {storage.GetType().Name}{(useListing ? " (listing requests)" : string.Empty)}");

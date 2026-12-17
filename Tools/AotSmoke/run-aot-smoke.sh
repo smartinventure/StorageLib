@@ -12,7 +12,10 @@
 #   --listing     SshStorage sends its exact-path requests through directory listings, the fallback for when the
 #                 reflection binding is unavailable. Overwriting moves are not atomic then and are only reported.
 # Environment: DOTNET (default: dotnet), RCLONE (default: rclone), SSHD (default: /usr/sbin/sshd),
-#              TMPDIR (where the temporary folder goes). Nothing outside that folder is touched; ~/.ssh is not used.
+#              TMPDIR (where the temporary folder goes), KEEP_SMOKE_DIR=1 (keep that folder, with its throwaway keys
+#              and logs, instead of removing it on exit). Nothing outside that folder is touched; ~/.ssh is not used.
+# Needs python3 (to pick a free port and write the rclone options) and ssh-keygen/sshd or rclone.
+# Fails if the publish reports any IL (trim or AOT) warning.
 set -euo pipefail
 
 MODE="${1:-}"
@@ -27,6 +30,9 @@ case "$MODE" in
   openssh|rclone|rclone-links|rclone-storage) ;;
   *) echo "usage: $0 <openssh|rclone|rclone-links|rclone-storage> [--listing]" >&2; exit 2 ;;
 esac
+if [ "$MODE" = rclone-storage ] && [ -n "$REQUESTS" ]; then
+  echo "--listing applies to SshStorage only, not to rclone-storage" >&2; exit 2
+fi
 case "$REQUESTS" in
   ''|--listing) ;;
   *) echo "usage: $0 <openssh|rclone|rclone-links|rclone-storage> [--listing]" >&2; exit 2 ;;
@@ -45,6 +51,12 @@ SERVER_PID=""
 cleanup() {
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     kill "$SERVER_PID"
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  if [ "${KEEP_SMOKE_DIR:-}" = 1 ]; then
+    echo "kept $WORK"
+  else
+    rm -rf -- "$WORK"
   fi
 }
 trap cleanup EXIT
@@ -52,7 +64,12 @@ trap cleanup EXIT
 "$DOTNET" publish "$SCRIPT_DIR/StorageLib.AotSmoke.csproj" -c Release -r "$RID" -o "$WORK/app" \
   -nodeReuse:false -p:UseSharedCompilation=false -p:GeneratePackageOnBuild=false > "$WORK/publish.log" 2>&1 \
   || { tail -30 "$WORK/publish.log"; exit 1; }
-grep -E "warning IL[0-9]+" "$WORK/publish.log" | sort -u || true
+if grep -qE "warning IL[0-9]+" "$WORK/publish.log"; then
+  grep -E "warning IL[0-9]+" "$WORK/publish.log" | sort -u
+  echo "FAIL: the Native AOT publish reported IL warnings"
+  exit 1
+fi
+echo "publish: no IL warnings"
 
 # The checks write files straight into the served folder; rclone would not see them behind its directory cache. Set as
 # an environment flag so the rclone that RcloneStorage starts inherits it too.
@@ -90,7 +107,8 @@ CONFIG
     : > "$WORK/rclone.conf"
     EXTRA=()
     if [ "$MODE" = rclone-links ]; then EXTRA+=(--links); else OPTIONS+=(--no-links); fi
-    "$RCLONE" serve sftp "$WORK/root" --addr "127.0.0.1:$PORT" --user "$USER_NAME" --pass "$PASSWORD" \
+    # The password goes through the environment (rclone reads every flag as RCLONE_<FLAG>), not the command line.
+    RCLONE_PASS="$PASSWORD" "$RCLONE" serve sftp "$WORK/root" --addr "127.0.0.1:$PORT" --user "$USER_NAME" \
       --config "$WORK/rclone.conf" --cache-dir "$WORK/cache" --log-file "$WORK/server.log" "${EXTRA[@]}" &
     SERVER_PID=$!
     CONNECTION="sftp://$USER_NAME:$PASSWORD@127.0.0.1:$PORT"
@@ -109,7 +127,12 @@ if [ -n "$REQUESTS" ]; then OPTIONS+=("$REQUESTS"); fi
 sleep "$STARTUP_SECONDS"
 echo "server: $MODE (pid ${SERVER_PID:-started by RcloneStorage}, port $PORT), folder $WORK"
 set +e
-"$WORK/app/StorageLib.AotSmoke" "$CONNECTION" "$BASE" "$WORK/root" "$WORK/outside" "${OPTIONS[@]}"
+export STORAGELIB_SMOKE_CONNECTION="$CONNECTION"
+"$WORK/app/StorageLib.AotSmoke" - "$BASE" "$WORK/root" "$WORK/outside" "${OPTIONS[@]}"
 RESULT=$?
 set -e
+if [ "$RESULT" -ne 0 ] && [ -f "$WORK/server.log" ]; then
+  echo "--- server log (last lines)"
+  tail -20 "$WORK/server.log"
+fi
 exit $RESULT
