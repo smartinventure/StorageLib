@@ -16,7 +16,7 @@
     <AssemblyName>StorageLib</AssemblyName>
     <RootNamespace>StorageLib</RootNamespace>
     <!-- 2.0: BREAKING — IStorage.ReadAsync/WriteAsync now return Task<int> (bytes transferred). -->
-    <VersionPrefix>2.2</VersionPrefix>
+    <VersionPrefix>2.3</VersionPrefix>
     <VersionSuffix Condition="'$(Configuration)' == 'Debug'">dev</VersionSuffix>
     <Authors>Smart In Venture GmbH</Authors>
     <Company>Smart In Venture GmbH</Company>
@@ -71,6 +71,52 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
+2.3.0:
+- LocalStorage / MemoryStorage: the handle table is safe for concurrent use. While other files were opened
+  and closed, a read, write or close could miss a handle that was open all along ("Invalid file handle"),
+  and a close could miss its handle and leak it.
+- LocalStorage / MemoryStorage: CloseAsync frees the handle; it stayed pinned for the life of the storage.
+  Its number can be given to a later open, so use FileHandle.FromContext only on open handles. A close
+  whose flush fails still closes the handle.
+- LocalStorage: MoveAsync with overwrite replaces a file in one step on one volume (rename(2), MoveFileEx
+  with MOVEFILE_REPLACE_EXISTING) instead of deleting the destination first. Across volumes the file is
+  copied and the source deleted, so the destination is not replaced in one step. Directories are still
+  deleted first.
+- SshStorage / RcloneStorage: MoveAsync with overwrite sends posix-rename@openssh.com for a file or link when
+  the server offers it; otherwise, and for directories, the destination is removed first as before. This is
+  atomic only where the server carries it out as rename(2), as OpenSSH does. rclone 1.74.3 offers it but is
+  not atomic: the destination was seen missing during overwriting moves, so RcloneStorage overwrites are not
+  atomic.
+- SshStorage / RcloneStorage: MoveAsync with the same source and destination leaves the file alone. With
+  overwrite, 2.2.1 deleted the file and then failed to rename it (the file was lost); without overwrite it
+  threw IOException and now does nothing.
+- SshStorage / RcloneStorage: the link handling sends its requests through SSH.NET's internal SFTP session,
+  bound by reflection that is kept through trimming and Native AOT. If the binding is unavailable (an
+  SSH.NET version that changed it), SshStorage logs a warning once and deletes and moves go through
+  directory listings instead; an overwriting move is not atomic then. Links are acted on themselves where
+  READDIR reports them as links (OpenSSH, rclone); on a server whose READDIR follows links, a delete or
+  overwrite through a link to a directory throws IOException rather than empty the link's target.
+- RcloneStorage: the connection JSON is parsed with source-generated System.Text.Json. Under Native AOT,
+  InitializeAsync threw InvalidOperationException (reflection-based serialization disabled) in 2.2.x.
+- The package is now marked AOT-compatible (IsAotCompatible), and therefore trimmable (IsTrimmable): an
+  application that trims or publishes with Native AOT trims StorageLib too. Tools/AotSmoke checks deletes,
+  moves and reads in a Native AOT build against OpenSSH and rclone (see the README).
+- SSH.NET dependency bounded to [2026.0.1, 2026.1): the link handling depends on its internals. Only
+  2026.0.1 is tested.
+- SshStorage / RcloneStorage: deleting, overwriting and renaming a symbolic link act on the link itself;
+  they acted on its target, because SSH.NET resolves links when it makes a path canonical. Recursive deletes
+  no longer descend through links, and DeleteDirectoryAsync on a link removes only the link.
+- SshStorage / RcloneStorage: reads on a writable handle follow renames made through the storage. Once the
+  file's name was deleted or taken by another file, such a read throws IOException instead of reading the
+  other file.
+- SshStorage / RcloneStorage: MoveAsync with a missing source throws FileNotFoundException (was
+  SftpPathNotFoundException) before it touches the destination; DeleteDirectoryAsync on a file throws
+  IOException (was an SSH error).
+- ConfigureAwait(false) on every await in the library: a caller that blocks on a call from a UI thread no
+  longer hangs.
+- IStorage: MoveAsync, DeleteAsync and DeleteDirectoryAsync document per storage whether overwriting is
+  atomic and how links are handled; so does the README.
+
 2.2.1:
 - SshStorage / RcloneStorage: reads on read-write handles work. rclone's SFTP server opens such handles
   write-only, and a read on them ended the process; reads now go through a separate read-only handle.
