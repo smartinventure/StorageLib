@@ -17,7 +17,7 @@ namespace StorageLib.Connectors
         private Dictionary<string, FileObject> _memoryFiles;
         private Dictionary<string, HashSet<string>> _directoryContents;
         private readonly object _handleLock = new object();
-        private Dictionary<IntPtr, FileHandle> _handleMap = new Dictionary<IntPtr, FileHandle>();
+        private readonly FileHandleTable _handles = new FileHandleTable();
         private readonly ILogger<MemoryStorage>? _logger;
         private bool _isDisposed;
 
@@ -89,7 +89,7 @@ namespace StorageLib.Connectors
                 };
                 
                 _logger?.LogDebug("MemoryStorage initialized with base folder: {BaseFolder}", _baseFolder);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -226,59 +226,57 @@ namespace StorageLib.Connectors
                     handle.RealPath = path;
                     handle.VirtualPath = fileObject.VirtualPath;
 
-                    IntPtr context = handle.CreateContext();
-                    _handleMap[context] = handle;
+                    IntPtr context = _handles.Add(handle);
 
                     _logger?.LogDebug("Opened file handle for: {Path}, Flags: {Flags}", path, flags);
                     return context;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Close a file asynchronously
         /// </summary>
         public virtual async Task CloseAsync(string path, IntPtr fileHandle, CancellationToken cancellationToken = default)
-                {
-                    if (!_handleMap.TryGetValue(fileHandle, out var handle))
-                        return;
+        {
+            // Out of the table first: of two closes of one handle only one gets it, and the handle's number is
+            // freed (Release) only once no lookup can find it any more.
+            if (!_handles.TryRemove(fileHandle, out var handle))
+                return;
 
-                    try
-                    {
+            try
+            {
                 // Ensure all data is flushed before closing (important for write handles)
                 if (!handle.IsReadOnly)
                 {
                     await handle.Stream.FlushAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                        // If this was a writable handle, update the file's bytes
-                        if (!handle.IsReadOnly && handle.Stream is MemoryStream memStream)
-                        {
-                            if (_memoryFiles.TryGetValue(handle.Path, out var fileObject))
-                            {
-                                fileObject.Bytes = memStream.ToArray();
-                                fileObject.Size = fileObject.Bytes.Length;
-                                fileObject.LastModified = DateTime.Now;
-                                fileObject.LastAccessTime = DateTime.Now;
-                                
-                                _logger?.LogDebug("Updated file content for: {Path}, Size: {Size}", handle.Path, fileObject.Size);
-                            }
-                        }
-
-                        handle.Stream?.Dispose();
-                
-                lock (_handleLock)
+                // If this was a writable handle, update the file's bytes
+                if (!handle.IsReadOnly && handle.Stream is MemoryStream memStream)
                 {
-                        _handleMap.Remove(fileHandle);
-                }
-                        
-                        _logger?.LogDebug("Closed file handle for: {Path}", handle.Path);
-                    }
-                    catch (Exception ex)
+                    if (_memoryFiles.TryGetValue(handle.Path, out var fileObject))
                     {
-                        _logger?.LogError(ex, "Error closing file handle for: {Path}", handle.Path);
-                        throw;
+                        fileObject.Bytes = memStream.ToArray();
+                        fileObject.Size = fileObject.Bytes.Length;
+                        fileObject.LastModified = DateTime.Now;
+                        fileObject.LastAccessTime = DateTime.Now;
+
+                        _logger?.LogDebug("Updated file content for: {Path}, Size: {Size}", handle.Path, fileObject.Size);
                     }
+                }
+
+                _logger?.LogDebug("Closed file handle for: {Path}", handle.Path);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Error closing file handle for: {Path}", handle.Path);
+                throw;
+            }
+            finally
+            {
+                FileHandleTable.Release(handle);
+            }
         }
 
         /// <summary>
@@ -294,7 +292,7 @@ namespace StorageLib.Connectors
             int bytesRead = 0;
 
             // Get handle with minimal locking
-                    if (!_handleMap.TryGetValue(fileHandle, out var handle))
+                    if (!_handles.TryGet(fileHandle, out var handle))
                         throw new InvalidOperationException("Invalid file handle");
 
                     try
@@ -351,7 +349,7 @@ namespace StorageLib.Connectors
                 throw new ArgumentException("Size cannot be negative", nameof(size));
 
             // Get handle with minimal locking
-                    if (!_handleMap.TryGetValue(fileHandle, out var handle))
+                    if (!_handles.TryGet(fileHandle, out var handle))
                         throw new InvalidOperationException("Invalid file handle");
 
             if (handle.IsReadOnly)
@@ -415,7 +413,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task FlushAsync(string path, IntPtr fileHandle, CancellationToken cancellationToken = default)
         {
-            if (_handleMap.TryGetValue(fileHandle, out var handle))
+            if (_handles.TryGet(fileHandle, out var handle))
             {
                 try
                 {
@@ -434,7 +432,7 @@ namespace StorageLib.Connectors
 
         public virtual async Task FAllocateAsync(string path, IntPtr fileHandle, int mode, long offset, long length, CancellationToken cancellationToken = default)
         {
-            if (_handleMap.TryGetValue(fileHandle, out var handle))
+            if (_handles.TryGet(fileHandle, out var handle))
             {
                 try
                 {
@@ -498,7 +496,7 @@ namespace StorageLib.Connectors
                 
                 _logger?.LogDebug("Read file content for: {Path}", path);
                 return _memoryFiles[path].Bytes ?? Array.Empty<byte>();
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -532,7 +530,7 @@ namespace StorageLib.Connectors
 
                 _logger?.LogDebug("Enumerated {Count} entries in directory: {Path}", entryList.Count, realPath);
                 return entryList.AsEnumerable();
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -540,7 +538,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<bool> TestReadAsync(CancellationToken cancellationToken = default)
         {
-            return await Task.FromResult(true);
+            return await Task.FromResult(true).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -548,7 +546,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<bool> TestWriteAsync(CancellationToken cancellationToken = default)
         {
-            return await Task.FromResult(true);
+            return await Task.FromResult(true).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -562,7 +560,7 @@ namespace StorageLib.Connectors
                 bool exists = _memoryFiles.ContainsKey(filePath) && !_memoryFiles[filePath].IsDirectory;
                 _logger?.LogTrace("File exists check for {Path}: {Exists}", filePath, exists);
                 return exists;
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -576,7 +574,7 @@ namespace StorageLib.Connectors
                 bool exists = _directoryContents.ContainsKey(directoryPath);
                 _logger?.LogTrace("Directory exists check for {Path}: {Exists}", directoryPath, exists);
                 return exists;
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -610,7 +608,7 @@ namespace StorageLib.Connectors
                 RemoveFromParentDirectory(path);
                 
                 _logger?.LogDebug("Deleted directory: {Path}", path);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -631,7 +629,7 @@ namespace StorageLib.Connectors
                 
                 _logger?.LogTrace("Retrieved file info for: {Path}", filePath);
                 return _memoryFiles[filePath];
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -655,7 +653,7 @@ namespace StorageLib.Connectors
                 RemoveFromParentDirectory(filePath);
                 
                 _logger?.LogDebug("Deleted file: {Path}", filePath);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -690,7 +688,7 @@ namespace StorageLib.Connectors
                     MoveFileInternal(sourcePath, destinationPath, overwrite);
                     _logger?.LogDebug("Moved file from {Source} to {Destination}", sourcePath, destinationPath);
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -887,7 +885,7 @@ namespace StorageLib.Connectors
                 }
                 
                 _logger?.LogDebug("Created directory: {Path}", directoryPath);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -897,18 +895,10 @@ namespace StorageLib.Connectors
         {
             await Task.Run(() =>
             {
-                lock (_handleLock)
-                {
-                    // Close all open handles
-                    foreach (var handle in _handleMap.Values)
-                    {
-                        handle.Stream?.Dispose();
-                    }
-                    _handleMap.Clear();
-                    
-                    _logger?.LogDebug("MemoryStorage shutdown completed");
-                }
-            }, cancellationToken);
+                // Close all open handles
+                _handles.ReleaseAll();
+                _logger?.LogDebug("MemoryStorage shutdown completed");
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -919,9 +909,9 @@ namespace StorageLib.Connectors
             // Return configured limit if set, otherwise unlimited
             if (LimitStorage > 0)
             {
-                return await Task.FromResult(LimitStorage);
+                return await Task.FromResult(LimitStorage).ConfigureAwait(false);
             }
-            return await Task.FromResult(long.MaxValue); // Unlimited for memory storage
+            return await Task.FromResult(long.MaxValue).ConfigureAwait(false); // Unlimited for memory storage
         }
 
         /// <summary>
@@ -948,10 +938,10 @@ namespace StorageLib.Connectors
                     // Return available space (limit - used), but not less than 0
                     long availableSpace = LimitStorage - usedSpace;
                     return Math.Max(0, availableSpace);
-                }, cancellationToken);
+                }, cancellationToken).ConfigureAwait(false);
             }
             
-            return await Task.FromResult(long.MaxValue); // Unlimited for memory storage
+            return await Task.FromResult(long.MaxValue).ConfigureAwait(false); // Unlimited for memory storage
         }
 
         /// <summary>
@@ -959,16 +949,9 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task CloseAllHandlesAsync(CancellationToken cancellationToken = default)
         {
-            List<(IntPtr handle, string path)> handlesCopy;
-            lock (_handleLock)
+            foreach (var (handle, fileHandle) in _handles.Snapshot())
             {
-                handlesCopy = _handleMap.Select(kvp => (kvp.Key, kvp.Value.Path)).ToList();
-            }
-            
-            // Close handles outside the lock to avoid deadlock
-            foreach (var (handle, path) in handlesCopy)
-            {
-                await CloseAsync(path, handle, cancellationToken);
+                await CloseAsync(fileHandle.Path, handle, cancellationToken).ConfigureAwait(false);
             }
             
             _logger?.LogDebug("Closed all file handles");
@@ -983,7 +966,7 @@ namespace StorageLib.Connectors
             {
                 path = PathHelper.NormalizePath(path);
                 _logger?.LogDebug("Chown operation (no-op) for {Path} (UID={Uid}, GID={Gid})", path, uid, gid);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1006,7 +989,7 @@ namespace StorageLib.Connectors
                 {
                     throw new FileNotFoundException($"File not found: {path}");
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1083,7 +1066,7 @@ namespace StorageLib.Connectors
         public virtual async Task TruncateAsync(string path, IntPtr fileHandle, long size, CancellationToken cancellationToken = default)
         {
             // FileHandle is always valid in our system - FUSE gives us back our own handles
-            if (!_handleMap.TryGetValue(fileHandle, out var handle))
+            if (!_handles.TryGet(fileHandle, out var handle))
                 throw new InvalidOperationException($"Invalid file handle: {fileHandle}");
 
             try
@@ -1114,7 +1097,7 @@ namespace StorageLib.Connectors
             }
             
             // Task.CompletedTask for async signature (no actual async work in memory)
-            await Task.CompletedTask;
+            await Task.CompletedTask.ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1126,14 +1109,7 @@ namespace StorageLib.Connectors
             // disposes its underlying storage — the same instance may be disposed more than once.
             if (disposing && !_isDisposed)
             {
-                lock (_handleLock)
-                {
-                    foreach (var handle in _handleMap.Values)
-                    {
-                        handle.Stream?.Dispose();
-                    }
-                    _handleMap.Clear();
-                }
+                _handles.ReleaseAll();
                 _memoryFiles.Clear();
                 _directoryContents.Clear();
 

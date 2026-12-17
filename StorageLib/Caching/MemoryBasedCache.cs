@@ -104,7 +104,7 @@ namespace StorageLib.Caching
                 return typedValue;
             }
 
-            T newValue = await factory();
+            T newValue = await factory().ConfigureAwait(false);
 
             var options = new MemoryCacheEntryOptions();
             if (absoluteExpirationRelativeToNow.HasValue)

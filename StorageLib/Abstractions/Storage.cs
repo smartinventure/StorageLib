@@ -45,7 +45,7 @@ namespace StorageLib.Abstractions
                     throw new Exception($"Storage type '{Type}' not supported.");
             }
 
-            await _storageConnector.InitializeAsync(ConnectionString, BaseFolderOrContainer, cancellationToken);
+            await _storageConnector.InitializeAsync(ConnectionString, BaseFolderOrContainer, cancellationToken).ConfigureAwait(false);
             return _storageConnector;
         }
 

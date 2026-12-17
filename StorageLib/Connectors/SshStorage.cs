@@ -13,11 +13,24 @@ public sealed class SshStorage : IStorage
     private readonly ConcurrentDictionary<IntPtr, SshFileHandle> _handles = new();
     private readonly SemaphoreSlim _clientLock = new(1, 1);
     private readonly ILogger<SshStorage>? _logger;
+    private readonly Func<SftpClient, ISftpExactPathRequests> _requestsFor;
+    private int _hasWarnedOfListingRequests;
     private SftpClient? _client;
     private long _nextHandle;
     private bool _isDisposed;
     private string _baseFolder = "/";
-    public SshStorage(ILogger<SshStorage>? logger = null) => _logger = logger;
+    public SshStorage(ILogger<SshStorage>? logger = null)
+        : this(SftpExactPathRequests.For, logger)
+    {
+    }
+
+    /// <summary>Lets tests choose how exact-path requests are sent.</summary>
+    internal SshStorage(Func<SftpClient, ISftpExactPathRequests> requestsFor, ILogger<SshStorage>? logger = null)
+    {
+        _requestsFor = requestsFor;
+        _logger = logger;
+    }
+
     public EnumStorageType Type { get => EnumStorageType.SSH; set { } }
     public string BaseFolderOrContainer { get => _baseFolder; set => _baseFolder = SshPath.NormalizeBase(value); }
     public string ConnectionString { get; set; } = string.Empty;
@@ -63,9 +76,8 @@ public sealed class SshStorage : IStorage
         CancellationToken cancellationToken = default)
     {
         string path = ResolvePath(realPath);
-        bool canWrite = FuseFlags.IsWriteAccess(flags) || flags.HasFlag(OpenFlags.Create);
         FileMode mode = SshPath.GetFileMode(flags);
-        FileAccess access = canWrite ? FileAccess.ReadWrite : FileAccess.Read;
+        FileAccess access = CanWrite(flags) ? FileAccess.ReadWrite : FileAccess.Read;
 
         if (flags.HasFlag(OpenFlags.CreateParentDirectories))
         {
@@ -76,30 +88,10 @@ public sealed class SshStorage : IStorage
             }
         }
 
-        Stream stream = await ExecuteAsync(
-            client => client.Open(path, mode, access),
+        // Opened and registered under the client lock: a rename in between would pass the new handle by.
+        return await ExecuteAsync(
+            client => AddHandle(path, client.Open(path, mode, access), flags),
             cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (flags.HasFlag(OpenFlags.Append))
-            {
-                stream.Seek(0, SeekOrigin.End);
-            }
-
-            var handle = new SshFileHandle(path, stream, !canWrite);
-            IntPtr id = new(Interlocked.Increment(ref _nextHandle));
-            if (!_handles.TryAdd(id, handle))
-            {
-                throw new InvalidOperationException("Could not allocate an SFTP file handle.");
-            }
-
-            return id;
-        }
-        catch
-        {
-            stream.Dispose();
-            throw;
-        }
     }
 
     public async Task CloseAsync(string path, IntPtr fileHandle, CancellationToken cancellationToken = default)
@@ -219,7 +211,8 @@ public sealed class SshStorage : IStorage
         string resolved = ResolvePath(path);
         await ExecuteAsync(client =>
         {
-            SftpOperations.DeleteDirectoryRecursive(client, resolved, cancellationToken);
+            SftpEntryOperations.DeleteDirectory(client, RequestsFor(client), resolved, cancellationToken);
+            ForEachOpenHandle(handle => handle.ForgetName(resolved));
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -259,9 +252,9 @@ public sealed class SshStorage : IStorage
         string path = ResolvePath(filePath);
         await ExecuteAsync(client =>
         {
-            if (client.Exists(path))
+            if (SftpEntryOperations.DeleteFile(RequestsFor(client), path))
             {
-                client.DeleteFile(path);
+                ForEachOpenHandle(handle => handle.ForgetName(path));
             }
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -276,26 +269,33 @@ public sealed class SshStorage : IStorage
         string destination = ResolvePath(destinationFilePath);
         await ExecuteAsync(client =>
         {
-            if (client.Exists(destination))
+            bool isReplaced = SftpEntryOperations.Move(
+                client, RequestsFor(client), source, destination, overwrite, cancellationToken);
+            // Handles open on the replaced destination keep their file, but its name now belongs to the source.
+            ForEachOpenHandle(handle =>
             {
-                if (!overwrite)
+                if (isReplaced)
                 {
-                    throw new IOException("The SFTP destination already exists.");
+                    handle.ForgetName(destination);
                 }
 
-                var attributes = client.GetAttributes(destination);
-                if (attributes.IsDirectory)
-                {
-                    SftpOperations.DeleteDirectoryRecursive(client, destination, cancellationToken);
-                }
-                else
-                {
-                    client.DeleteFile(destination);
-                }
-            }
-
-            client.RenameFile(source, destination);
+                handle.FollowRename(source, destination);
+            });
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The exact-path requests for <paramref name="client"/>; warns once when they fall back to listings.</summary>
+    private ISftpExactPathRequests RequestsFor(SftpClient client)
+    {
+        ISftpExactPathRequests requests = _requestsFor(client);
+        if (requests is SftpListingRequests && Interlocked.Exchange(ref _hasWarnedOfListingRequests, 1) == 0)
+        {
+            _logger?.LogWarning(
+                "SSH.NET's SFTP session cannot be reached; SFTP deletes and moves go through directory listings, " +
+                "and overwriting moves are not atomic");
+        }
+
+        return requests;
     }
 
     public Task CreateDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default) =>
@@ -511,6 +511,45 @@ public sealed class SshStorage : IStorage
         await ExecuteAsync(
             client => SftpOperations.CreateDirectoryPath(client, path),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool CanWrite(OpenFlags flags) => FuseFlags.IsWriteAccess(flags) || flags.HasFlag(OpenFlags.Create);
+
+    private IntPtr AddHandle(string path, Stream stream, OpenFlags flags)
+    {
+        try
+        {
+            if (flags.HasFlag(OpenFlags.Append))
+            {
+                stream.Seek(0, SeekOrigin.End);
+            }
+
+            var handle = new SshFileHandle(path, stream, !CanWrite(flags));
+            IntPtr id = new(Interlocked.Increment(ref _nextHandle));
+            if (!_handles.TryAdd(id, handle))
+            {
+                throw new InvalidOperationException("Could not allocate an SFTP file handle.");
+            }
+
+            return id;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="update"/> on every open handle. Called while the client lock is held, as reads that
+    /// open a file by a handle's name are, so a read never sees a name halfway through a change.
+    /// </summary>
+    private void ForEachOpenHandle(Action<SshFileHandle> update)
+    {
+        foreach (SshFileHandle handle in _handles.Values)
+        {
+            update(handle);
+        }
     }
 
     private string ResolvePath(string path)

@@ -19,27 +19,6 @@ internal static class SftpOperations
         }
     }
 
-    public static void DeleteDirectoryRecursive(
-        SftpClient client,
-        string path,
-        CancellationToken cancellationToken)
-    {
-        foreach (var entry in client.ListDirectory(path).Where(item => item.Name is not "." and not ".."))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (entry.IsDirectory)
-            {
-                DeleteDirectoryRecursive(client, entry.FullName, cancellationToken);
-            }
-            else
-            {
-                client.DeleteFile(entry.FullName);
-            }
-        }
-
-        client.DeleteDirectory(path);
-    }
-
     public static FileObject CreateFileObject(
         IStorage storage,
         string path,
