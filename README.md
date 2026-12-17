@@ -49,6 +49,8 @@ the table says no, the destination is removed first and can be missing, or lost,
 | RcloneStorage | No. rclone 1.74.3 offers `posix-rename@openssh.com` but does not carry it out in one step: the destination was seen missing in every measured run | No | rclone does not show links unless configured to (`--links`); then as SshStorage | Yes (that of SshStorage) |
 | MemoryStorage | Yes | No | Has no links | Yes, but its file table takes no lock: concurrent changes are not safe |
 
+A MemoryStorage handle refers to the file it opened, not to its path (as on POSIX): it follows the file when it is moved, and once the file is deleted or replaced by a move it keeps working on its own content without changing the file now at that path.
+
 SshStorage reaches the SFTP requests that act on a link itself (LSTAT, REMOVE, RMDIR, RENAME, posix-rename) through
 SSH.NET's internal SFTP session, by reflection that survives trimming and Native AOT. If that binding is unavailable
 (an SSH.NET version that changed it), SshStorage logs a warning once and sends the same requests through the parent

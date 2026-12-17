@@ -222,7 +222,7 @@ namespace StorageLib.Connectors
 
                     // Create a new handle with the initialized stream
                     bool isAppendMode = flags.HasFlag(OpenFlags.Append);
-                    var handle = new FileHandle(path, fileStream!, isReadOnly, this, isAppendMode);
+                    var handle = new MemoryFileHandle(path, fileStream!, isReadOnly, this, isAppendMode, fileObject);
                     handle.RealPath = path;
                     handle.VirtualPath = fileObject.VirtualPath;
 
@@ -253,17 +253,10 @@ namespace StorageLib.Connectors
                 }
 
                 // If this was a writable handle, update the file's bytes
-                if (!handle.IsReadOnly && handle.Stream is MemoryStream memStream)
+                if (!handle.IsReadOnly && handle is MemoryFileHandle memoryHandle)
                 {
-                    if (_memoryFiles.TryGetValue(handle.Path, out var fileObject))
-                    {
-                        fileObject.Bytes = memStream.ToArray();
-                        fileObject.Size = fileObject.Bytes.Length;
-                        fileObject.LastModified = DateTime.Now;
-                        fileObject.LastAccessTime = DateTime.Now;
-
-                        _logger?.LogDebug("Updated file content for: {Path}, Size: {Size}", handle.Path, fileObject.Size);
-                    }
+                    memoryHandle.CommitToFile();
+                    _logger?.LogDebug("Updated file content for: {Path}, Size: {Size}", handle.Path, memoryHandle.File.Size);
                 }
 
                 _logger?.LogDebug("Closed file handle for: {Path}", handle.Path);
@@ -379,13 +372,7 @@ namespace StorageLib.Connectors
                         .ConfigureAwait(false);
 
                         // Update the file object with the new bytes
-                        if (handle.Stream is MemoryStream memStream && _memoryFiles.TryGetValue(handle.Path, out var fileObject))
-                        {
-                            fileObject.Bytes = memStream.ToArray();
-                            fileObject.Size = fileObject.Bytes.Length;
-                            fileObject.LastModified = DateTime.Now;
-                            fileObject.LastAccessTime = DateTime.Now;
-                        }
+                        (handle as MemoryFileHandle)?.CommitToFile();
                         
 #if DEBUG
                         _logger?.LogTrace("Wrote {BytesWritten} bytes to {Path} at offset {Offset}", size, handle.Path, offset);
@@ -1078,13 +1065,7 @@ namespace StorageLib.Connectors
                 // No manual null byte filling needed for MemoryStream
                 
                 // Update the file object with the new data
-                if (handle.Stream is MemoryStream memStream && _memoryFiles.TryGetValue(handle.Path, out var fileObject))
-                {
-                    fileObject.Bytes = memStream.ToArray();
-                    fileObject.Size = fileObject.Bytes.Length;
-                    fileObject.LastModified = DateTime.Now;
-                    fileObject.LastAccessTime = DateTime.Now;
-                }
+                (handle as MemoryFileHandle)?.CommitToFile();
                 
 #if DEBUG
                 _logger?.LogTrace("Truncated file {Path} to size {Size}", handle.Path, size);
