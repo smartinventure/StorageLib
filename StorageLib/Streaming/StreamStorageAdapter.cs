@@ -23,25 +23,25 @@ namespace StorageLib.Streaming
         
         public async Task<Stream> OpenReadAsync(string path, CancellationToken cancellationToken = default)
         {
-            var handle = await _storage.OpenAsync(path, OpenFlags.ReadOnly, cancellationToken);
+            var handle = await _storage.OpenAsync(path, OpenFlags.ReadOnly, cancellationToken).ConfigureAwait(false);
             return new StorageHandleStream(_storage, handle, path, FileAccess.Read);
         }
         
         public async Task<Stream> OpenWriteAsync(string path, CancellationToken cancellationToken = default)
         {
-            var handle = await _storage.OpenAsync(path, OpenFlags.WriteOnly | OpenFlags.Create, cancellationToken);
+            var handle = await _storage.OpenAsync(path, OpenFlags.WriteOnly | OpenFlags.Create, cancellationToken).ConfigureAwait(false);
             return new StorageHandleStream(_storage, handle, path, FileAccess.Write);
         }
         
         public async Task<Stream> OpenReadWriteAsync(string path, CancellationToken cancellationToken = default)
         {
-            var handle = await _storage.OpenAsync(path, OpenFlags.ReadWrite | OpenFlags.Create, cancellationToken);
+            var handle = await _storage.OpenAsync(path, OpenFlags.ReadWrite | OpenFlags.Create, cancellationToken).ConfigureAwait(false);
             return new StorageHandleStream(_storage, handle, path, FileAccess.ReadWrite);
         }
         
         public async Task<Stream> OpenAsync(string path, OpenFlags flags, CancellationToken cancellationToken = default)
         {
-            var handle = await _storage.OpenAsync(path, flags, cancellationToken);
+            var handle = await _storage.OpenAsync(path, flags, cancellationToken).ConfigureAwait(false);
             
             // Determine FileAccess from OpenFlags
             var accessMode = FuseFlags.GetAccessMode(flags);
@@ -62,22 +62,22 @@ namespace StorageLib.Streaming
         
         public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
         {
-            using var stream = await OpenReadAsync(path, cancellationToken);
+            using var stream = await OpenReadAsync(path, cancellationToken).ConfigureAwait(false);
             using var memoryStream = new MemoryStream();
-            await stream.CopyToAsync(memoryStream, cancellationToken);
+            await stream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
             return memoryStream.ToArray();
         }
         
         public async Task WriteAllBytesAsync(string path, byte[] data, CancellationToken cancellationToken = default)
         {
-            using var stream = await OpenWriteAsync(path, cancellationToken);
-            await stream.WriteAsync(data, 0, data.Length, cancellationToken);
+            using var stream = await OpenWriteAsync(path, cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync(data, 0, data.Length, cancellationToken).ConfigureAwait(false);
         }
         
         public async Task<string> ReadAllTextAsync(string path, Encoding? encoding = null, CancellationToken cancellationToken = default)
         {
             encoding ??= Encoding.UTF8;
-            var bytes = await ReadAllBytesAsync(path, cancellationToken);
+            var bytes = await ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
             return encoding.GetString(bytes);
         }
         
@@ -85,19 +85,19 @@ namespace StorageLib.Streaming
         {
             encoding ??= Encoding.UTF8;
             var bytes = encoding.GetBytes(content);
-            await WriteAllBytesAsync(path, bytes, cancellationToken);
+            await WriteAllBytesAsync(path, bytes, cancellationToken).ConfigureAwait(false);
         }
         
         public async Task<string[]> ReadAllLinesAsync(string path, Encoding? encoding = null, CancellationToken cancellationToken = default)
         {
-            var content = await ReadAllTextAsync(path, encoding, cancellationToken);
+            var content = await ReadAllTextAsync(path, encoding, cancellationToken).ConfigureAwait(false);
             return content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
         }
         
         public async Task WriteAllLinesAsync(string path, IEnumerable<string> lines, Encoding? encoding = null, CancellationToken cancellationToken = default)
         {
             var content = string.Join(Environment.NewLine, lines);
-            await WriteAllTextAsync(path, content, encoding, cancellationToken);
+            await WriteAllTextAsync(path, content, encoding, cancellationToken).ConfigureAwait(false);
         }
         
         public async Task AppendAllTextAsync(string path, string content, Encoding? encoding = null, CancellationToken cancellationToken = default)
@@ -106,30 +106,30 @@ namespace StorageLib.Streaming
             var bytes = encoding.GetBytes(content);
             
             // Open with append flag
-            var handle = await _storage.OpenAsync(path, OpenFlags.WriteOnly | OpenFlags.Create | OpenFlags.Append, cancellationToken);
+            var handle = await _storage.OpenAsync(path, OpenFlags.WriteOnly | OpenFlags.Create | OpenFlags.Append, cancellationToken).ConfigureAwait(false);
             try
             {
                 using var stream = new StorageHandleStream(_storage, handle, path, FileAccess.Write);
-                await stream.WriteAsync(bytes, 0, bytes.Length, cancellationToken);
+                await stream.WriteAsync(bytes, 0, bytes.Length, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
                 // Ensure handle is closed even if stream creation fails
-                await _storage.CloseAsync(path, handle, cancellationToken);
+                await _storage.CloseAsync(path, handle, cancellationToken).ConfigureAwait(false);
                 throw;
             }
         }
         
         public async Task CopyFromStreamAsync(string destinationPath, Stream sourceStream, CancellationToken cancellationToken = default)
         {
-            using var destinationStream = await OpenWriteAsync(destinationPath, cancellationToken);
-            await sourceStream.CopyToAsync(destinationStream, cancellationToken);
+            using var destinationStream = await OpenWriteAsync(destinationPath, cancellationToken).ConfigureAwait(false);
+            await sourceStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
         }
         
         public async Task CopyToStreamAsync(string sourcePath, Stream destinationStream, CancellationToken cancellationToken = default)
         {
-            using var sourceStream = await OpenReadAsync(sourcePath, cancellationToken);
-            await sourceStream.CopyToAsync(destinationStream, cancellationToken);
+            using var sourceStream = await OpenReadAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+            await sourceStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
         }
         
         #endregion

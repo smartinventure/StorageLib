@@ -1,0 +1,4 @@
+# Library code: every await must say ConfigureAwait(false), or a caller that blocks on a call from a thread with a
+# single-threaded synchronization context (a UI thread) waits forever.
+[*.cs]
+dotnet_diagnostic.CA2007.severity = error

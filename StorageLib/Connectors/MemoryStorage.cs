@@ -89,7 +89,7 @@ namespace StorageLib.Connectors
                 };
                 
                 _logger?.LogDebug("MemoryStorage initialized with base folder: {BaseFolder}", _baseFolder);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -231,7 +231,7 @@ namespace StorageLib.Connectors
                     _logger?.LogDebug("Opened file handle for: {Path}, Flags: {Flags}", path, flags);
                     return context;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -496,7 +496,7 @@ namespace StorageLib.Connectors
                 
                 _logger?.LogDebug("Read file content for: {Path}", path);
                 return _memoryFiles[path].Bytes ?? Array.Empty<byte>();
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -530,7 +530,7 @@ namespace StorageLib.Connectors
 
                 _logger?.LogDebug("Enumerated {Count} entries in directory: {Path}", entryList.Count, realPath);
                 return entryList.AsEnumerable();
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -538,7 +538,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<bool> TestReadAsync(CancellationToken cancellationToken = default)
         {
-            return await Task.FromResult(true);
+            return await Task.FromResult(true).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -546,7 +546,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<bool> TestWriteAsync(CancellationToken cancellationToken = default)
         {
-            return await Task.FromResult(true);
+            return await Task.FromResult(true).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -560,7 +560,7 @@ namespace StorageLib.Connectors
                 bool exists = _memoryFiles.ContainsKey(filePath) && !_memoryFiles[filePath].IsDirectory;
                 _logger?.LogTrace("File exists check for {Path}: {Exists}", filePath, exists);
                 return exists;
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -574,7 +574,7 @@ namespace StorageLib.Connectors
                 bool exists = _directoryContents.ContainsKey(directoryPath);
                 _logger?.LogTrace("Directory exists check for {Path}: {Exists}", directoryPath, exists);
                 return exists;
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -608,7 +608,7 @@ namespace StorageLib.Connectors
                 RemoveFromParentDirectory(path);
                 
                 _logger?.LogDebug("Deleted directory: {Path}", path);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -629,7 +629,7 @@ namespace StorageLib.Connectors
                 
                 _logger?.LogTrace("Retrieved file info for: {Path}", filePath);
                 return _memoryFiles[filePath];
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -653,7 +653,7 @@ namespace StorageLib.Connectors
                 RemoveFromParentDirectory(filePath);
                 
                 _logger?.LogDebug("Deleted file: {Path}", filePath);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -688,7 +688,7 @@ namespace StorageLib.Connectors
                     MoveFileInternal(sourcePath, destinationPath, overwrite);
                     _logger?.LogDebug("Moved file from {Source} to {Destination}", sourcePath, destinationPath);
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -885,7 +885,7 @@ namespace StorageLib.Connectors
                 }
                 
                 _logger?.LogDebug("Created directory: {Path}", directoryPath);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -898,7 +898,7 @@ namespace StorageLib.Connectors
                 // Close all open handles
                 _handles.ReleaseAll();
                 _logger?.LogDebug("MemoryStorage shutdown completed");
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -909,9 +909,9 @@ namespace StorageLib.Connectors
             // Return configured limit if set, otherwise unlimited
             if (LimitStorage > 0)
             {
-                return await Task.FromResult(LimitStorage);
+                return await Task.FromResult(LimitStorage).ConfigureAwait(false);
             }
-            return await Task.FromResult(long.MaxValue); // Unlimited for memory storage
+            return await Task.FromResult(long.MaxValue).ConfigureAwait(false); // Unlimited for memory storage
         }
 
         /// <summary>
@@ -938,10 +938,10 @@ namespace StorageLib.Connectors
                     // Return available space (limit - used), but not less than 0
                     long availableSpace = LimitStorage - usedSpace;
                     return Math.Max(0, availableSpace);
-                }, cancellationToken);
+                }, cancellationToken).ConfigureAwait(false);
             }
             
-            return await Task.FromResult(long.MaxValue); // Unlimited for memory storage
+            return await Task.FromResult(long.MaxValue).ConfigureAwait(false); // Unlimited for memory storage
         }
 
         /// <summary>
@@ -966,7 +966,7 @@ namespace StorageLib.Connectors
             {
                 path = PathHelper.NormalizePath(path);
                 _logger?.LogDebug("Chown operation (no-op) for {Path} (UID={Uid}, GID={Gid})", path, uid, gid);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -989,7 +989,7 @@ namespace StorageLib.Connectors
                 {
                     throw new FileNotFoundException($"File not found: {path}");
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1097,7 +1097,7 @@ namespace StorageLib.Connectors
             }
             
             // Task.CompletedTask for async signature (no actual async work in memory)
-            await Task.CompletedTask;
+            await Task.CompletedTask.ConfigureAwait(false);
         }
 
         /// <summary>

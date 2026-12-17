@@ -81,7 +81,7 @@ namespace StorageLib.Connectors
                 }
 
                 _logger?.LogDebug("LocalStorage initialized with base folder: {BaseFolder}", _baseFolder);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -433,7 +433,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error reading entire file {Path}", realPath);
                     throw;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -485,7 +485,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error enumerating files and directories in {Path}", fsPath);
                     throw;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -509,7 +509,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error testing read access for {BaseFolder}", _baseFolder);
                     return false;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -547,7 +547,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error testing write access for {BaseFolder}", _baseFolder);
                     return false;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -630,7 +630,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error deleting directory {Path}", realPath);
                     throw;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -866,7 +866,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task ShutdownAsync(CancellationToken cancellationToken = default)
         {
-            await CloseAllHandlesAsync(cancellationToken);
+            await CloseAllHandlesAsync(cancellationToken).ConfigureAwait(false);
             _logger?.LogDebug("LocalStorage shutdown completed");
         }
 
@@ -891,7 +891,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error getting total capacity for {BaseFolder}", _baseFolder);
                     return 0;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -915,7 +915,7 @@ namespace StorageLib.Connectors
                     _logger?.LogError(ex, "Error getting available free space for {BaseFolder}", _baseFolder);
                     return 0;
                 }
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

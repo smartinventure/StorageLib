@@ -88,7 +88,7 @@ namespace StorageLib.Streaming
             var dataPtr = Marshal.AllocHGlobal(actualCount);
             try
             {
-                await _storage.ReadAsync(_path, _handle, _position, actualCount, dataPtr, cancellationToken);
+                await _storage.ReadAsync(_path, _handle, _position, actualCount, dataPtr, cancellationToken).ConfigureAwait(false);
                 Marshal.Copy(dataPtr, buffer, offset, actualCount);
                 _position += actualCount;
                 return actualCount;
@@ -118,7 +118,7 @@ namespace StorageLib.Streaming
             try
             {
                 Marshal.Copy(buffer, offset, dataPtr, count);
-                await _storage.WriteAsync(_path, _handle, _position, count, dataPtr, cancellationToken);
+                await _storage.WriteAsync(_path, _handle, _position, count, dataPtr, cancellationToken).ConfigureAwait(false);
                 _position += count;
                 
                 // Invalidate cached length since we wrote data
@@ -240,7 +240,7 @@ namespace StorageLib.Streaming
             {
                 try
                 {
-                    await _storage.CloseAsync(_path, _handle, CancellationToken.None);
+                    await _storage.CloseAsync(_path, _handle, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -252,7 +252,7 @@ namespace StorageLib.Streaming
                 }
             }
             
-            await base.DisposeAsync();
+            await base.DisposeAsync().ConfigureAwait(false);
         }
         
         #endregion

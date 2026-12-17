@@ -86,7 +86,7 @@ namespace StorageLib.Connectors
         public override async Task<bool> FileExistsAsync(string filePath, CancellationToken cancellationToken = default)
         {
             Console.WriteLine($"[DEBUG] WindowsMetaMemoryStorage FileExistsAsync called for: '{filePath}' - INSTANCE: {this.GetHashCode()}");
-            var result = await base.FileExistsAsync(filePath, cancellationToken);
+            var result = await base.FileExistsAsync(filePath, cancellationToken).ConfigureAwait(false);
             Console.WriteLine($"[DEBUG] WindowsMetaMemoryStorage FileExistsAsync result for '{filePath}': {result} - INSTANCE: {this.GetHashCode()}");
             return result;
         }
@@ -99,7 +99,7 @@ namespace StorageLib.Connectors
             Console.WriteLine($"[DEBUG] WindowsMetaMemoryStorage GetFileInfoAsync called for: '{filePath}' - INSTANCE: {this.GetHashCode()}");
             try
             {
-                var result = await base.GetFileInfoAsync(filePath, cancellationToken);
+                var result = await base.GetFileInfoAsync(filePath, cancellationToken).ConfigureAwait(false);
                 Console.WriteLine($"[DEBUG] WindowsMetaMemoryStorage GetFileInfoAsync success for '{filePath}' - INSTANCE: {this.GetHashCode()}");
                 return result;
             }
@@ -124,24 +124,24 @@ namespace StorageLib.Connectors
 
                 // Initialize the base memory storage first
                 _logger?.LogDebug("WindowsMetaMemoryStorage: Initializing base MemoryStorage");
-                await InitializeAsync("memory://", "/", CancellationToken.None);
+                await InitializeAsync("memory://", "/", CancellationToken.None).ConfigureAwait(false);
 
                 // Create autorun.inf
                 _logger?.LogDebug("WindowsMetaMemoryStorage: Creating /autorun.inf");
                 var autorunContent = CreateAutorunContent();
-                await WriteFileInternal("/autorun.inf", Encoding.UTF8.GetBytes(autorunContent));
+                await WriteFileInternal("/autorun.inf", Encoding.UTF8.GetBytes(autorunContent)).ConfigureAwait(false);
                 _logger?.LogInformation("WindowsMetaMemoryStorage: Successfully created /autorun.inf");
 
                 // Create desktop.ini
                 _logger?.LogDebug("WindowsMetaMemoryStorage: Creating /desktop.ini");
                 var desktopIniContent = CreateDesktopIniContent();
-                await WriteFileInternal("/desktop.ini", Encoding.UTF8.GetBytes(desktopIniContent));
+                await WriteFileInternal("/desktop.ini", Encoding.UTF8.GetBytes(desktopIniContent)).ConfigureAwait(false);
                 _logger?.LogInformation("WindowsMetaMemoryStorage: Successfully created /desktop.ini");
 
                 // Create a simple FolderMagic icon (embedded as text-based ICO)
                 _logger?.LogDebug("WindowsMetaMemoryStorage: Creating /{IconPath}", _iconPath);
                 var iconContent = CreateSimpleIcon();
-                await WriteFileInternal($"/{_iconPath}", iconContent);
+                await WriteFileInternal($"/{_iconPath}", iconContent).ConfigureAwait(false);
                 _logger?.LogInformation("WindowsMetaMemoryStorage: Successfully created /{IconPath}", _iconPath);
 
                 // Restore read-only state
@@ -290,7 +290,7 @@ LocalizedResourceName={_driveLabel}
                 throw new InvalidOperationException("WindowsMetaMemoryStorage is read-only. System files cannot be modified.");
             }
 
-            return await base.WriteAsync(path, fileHandle, offset, size, buffer, cancellationToken);
+            return await base.WriteAsync(path, fileHandle, offset, size, buffer, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -303,7 +303,7 @@ LocalizedResourceName={_driveLabel}
                 throw new InvalidOperationException("WindowsMetaMemoryStorage is read-only. Directories cannot be created.");
             }
             
-            await base.CreateDirectoryAsync(path, cancellationToken);
+            await base.CreateDirectoryAsync(path, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -316,7 +316,7 @@ LocalizedResourceName={_driveLabel}
                 throw new InvalidOperationException("WindowsMetaMemoryStorage is read-only. Files cannot be deleted.");
             }
             
-            await base.DeleteAsync(path, cancellationToken);
+            await base.DeleteAsync(path, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -329,7 +329,7 @@ LocalizedResourceName={_driveLabel}
                 throw new InvalidOperationException("WindowsMetaMemoryStorage is read-only. Directories cannot be deleted.");
             }
             
-            await base.DeleteDirectoryAsync(path, cancellationToken);
+            await base.DeleteDirectoryAsync(path, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -347,7 +347,7 @@ LocalizedResourceName={_driveLabel}
                 // Use OpenAsync to create the file, then write to it
                 var flags = OpenFlags.Create | OpenFlags.WriteOnly | OpenFlags.Truncate;
                 Console.WriteLine($"[DEBUG] Opening file for writing: path='{path}', flags={flags}");
-                var handle = await base.OpenAsync(path, flags, CancellationToken.None);
+                var handle = await base.OpenAsync(path, flags, CancellationToken.None).ConfigureAwait(false);
                 Console.WriteLine($"[DEBUG] File opened successfully: path='{path}', handle={handle}");
                 
                 try
@@ -357,7 +357,7 @@ LocalizedResourceName={_driveLabel}
                     try
                     {
                         Console.WriteLine($"[DEBUG] Writing data to file: path='{path}', length={data.Length}");
-                        await base.WriteAsync(path, handle, 0, data.Length, pinnedData.AddrOfPinnedObject(), CancellationToken.None);
+                        await base.WriteAsync(path, handle, 0, data.Length, pinnedData.AddrOfPinnedObject(), CancellationToken.None).ConfigureAwait(false);
                         Console.WriteLine($"[DEBUG] Data written successfully: path='{path}'");
                     }
                     finally
@@ -368,13 +368,13 @@ LocalizedResourceName={_driveLabel}
                 finally
                 {
                     Console.WriteLine($"[DEBUG] Closing file: path='{path}'");
-                    await base.CloseAsync(path, handle, CancellationToken.None);
+                    await base.CloseAsync(path, handle, CancellationToken.None).ConfigureAwait(false);
                     Console.WriteLine($"[DEBUG] File closed successfully: path='{path}'");
                 }
                 
                 // Verify the file was created by checking if it exists
                 Console.WriteLine($"[DEBUG] Verifying file creation: path='{path}'");
-                var exists = await base.FileExistsAsync(path, CancellationToken.None);
+                var exists = await base.FileExistsAsync(path, CancellationToken.None).ConfigureAwait(false);
                 Console.WriteLine($"[INFO] File creation verification for '{path}': exists={exists}");
             }
             catch (Exception ex)
@@ -395,7 +395,7 @@ LocalizedResourceName={_driveLabel}
             // Check if we're already initialized (have our metadata files)
             try
             {
-                if (await base.FileExistsAsync("/desktop.ini", cancellationToken))
+                if (await base.FileExistsAsync("/desktop.ini", cancellationToken).ConfigureAwait(false))
                 {
                     Console.WriteLine($"[INFO] WindowsMetaMemoryStorage already initialized with metadata files - skipping re-initialization - INSTANCE: {this.GetHashCode()}");
                     return; // Skip re-initialization to preserve our files
@@ -407,7 +407,7 @@ LocalizedResourceName={_driveLabel}
             }
             
             Console.WriteLine($"[WARNING] WindowsMetaMemoryStorage not yet initialized or files missing - proceeding with initialization - INSTANCE: {this.GetHashCode()}");
-            await base.InitializeAsync(connectionString, baseFolderOrContainer, cancellationToken);
+            await base.InitializeAsync(connectionString, baseFolderOrContainer, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

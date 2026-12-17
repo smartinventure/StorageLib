@@ -109,7 +109,7 @@ namespace FolderMagicLib.Caching
 
             if (!_cache.TryGetValue(key, out T value))
             {
-                value = await valueFactory();
+                value = await valueFactory().ConfigureAwait(false);
                 Set(key, value, absoluteExpirationRelativeToNow);
             }
 
