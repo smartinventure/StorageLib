@@ -15,8 +15,7 @@ namespace StorageLib.Connectors
         private const int UnbufferedFileBufferBytes = 0;
 
         private string _baseFolder = string.Empty;
-        private readonly object _handleLock = new object();
-        private readonly Dictionary<IntPtr, FileHandle> _handleMap = new Dictionary<IntPtr, FileHandle>();
+        private readonly FileHandleTable _handles = new FileHandleTable();
         private readonly ILogger<LocalStorage>? _logger;
         private bool _isDisposed;
 
@@ -169,14 +168,9 @@ namespace StorageLib.Connectors
                     bool isAppendMode = flags.HasFlag(OpenFlags.Append);
                     var handle = new FileHandle(realPath, stream, access == FileAccess.Read, this, isAppendMode);
 
-                    lock (_handleLock)
-                    {
-                        IntPtr handlePtr = handle.CreateContext();
-                        _handleMap[handlePtr] = handle;
-                        
-                        _logger?.LogTrace("Opened file {Path} with handle {Handle}", realPath, handlePtr);
-                        return handlePtr;
-                    }
+                    IntPtr handlePtr = _handles.Add(handle);
+                    _logger?.LogTrace("Opened file {Path} with handle {Handle}", realPath, handlePtr);
+                    return handlePtr;
                 }
                 catch (Exception ex)
                 {
@@ -190,34 +184,35 @@ namespace StorageLib.Connectors
         /// Close a file asynchronously
         /// </summary>
         public virtual async Task CloseAsync(string path, IntPtr fileHandle, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            // Out of the table first: of two closes of one handle only one gets it, and the handle's number is
+            // freed (Release) only once no lookup can find it any more.
+            if (!_handles.TryRemove(fileHandle, out var handle))
             {
-                ThrowIfDisposed();
-                
-                    if (_handleMap.TryGetValue(fileHandle, out var handle))
-                    {
-                        try
-                        {
-                    // Ensure all data is flushed before closing (important for write handles)
-                    if (!handle.IsReadOnly)
-                    {
-                        await handle.Stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                    }
-                    
-                            handle.Stream?.Dispose();
-                    
-                    lock (_handleLock)
-                    {
-                            _handleMap.Remove(fileHandle);
-                    }
-                            
-                            _logger?.LogTrace("Closed file handle {Handle} for {Path}", fileHandle, handle.Path);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger?.LogError(ex, "Error closing file handle {Handle}", fileHandle);
-                            throw;
-                        }
-                    }
+                return;
+            }
+
+            try
+            {
+                // Ensure all data is flushed before closing (important for write handles)
+                if (!handle.IsReadOnly)
+                {
+                    await handle.Stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                _logger?.LogTrace("Closed file handle {Handle} for {Path}", fileHandle, handle.Path);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Error closing file handle {Handle}", fileHandle);
+                throw;
+            }
+            finally
+            {
+                FileHandleTable.Release(handle);
+            }
         }
 
         /// <summary>
@@ -234,7 +229,7 @@ namespace StorageLib.Connectors
                 int bytesRead = 0;
 
             // Get handle with minimal locking
-                    if (!_handleMap.TryGetValue(fileHandle, out var handle))
+                    if (!_handles.TryGet(fileHandle, out var handle))
                         throw new InvalidOperationException($"Invalid file handle: {fileHandle}");
 
                     try
@@ -270,7 +265,7 @@ namespace StorageLib.Connectors
                     throw new ArgumentException("Size cannot be negative", nameof(size));
 
             // Get handle with minimal locking
-                    if (!_handleMap.TryGetValue(fileHandle, out var handle))
+                    if (!_handles.TryGet(fileHandle, out var handle))
                         throw new InvalidOperationException($"Invalid file handle: {fileHandle}");
 
                     if (handle.IsReadOnly)
@@ -306,7 +301,7 @@ namespace StorageLib.Connectors
         {
             ThrowIfDisposed();
             
-            if (_handleMap.TryGetValue(fileHandle, out var handle))
+            if (_handles.TryGet(fileHandle, out var handle))
             {
                 try
                 {
@@ -329,7 +324,7 @@ namespace StorageLib.Connectors
         public virtual async Task FlushToDiskAsync(string path, IntPtr fileHandle, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
-            if (!_handleMap.TryGetValue(fileHandle, out var handle))
+            if (!_handles.TryGet(fileHandle, out var handle))
             {
                 return;
             }
@@ -356,7 +351,7 @@ namespace StorageLib.Connectors
         {
             ThrowIfDisposed();
             
-            if (_handleMap.TryGetValue(fileHandle, out var handle))
+            if (_handles.TryGet(fileHandle, out var handle))
             {
                 try
                 {
@@ -928,16 +923,9 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task CloseAllHandlesAsync(CancellationToken cancellationToken = default)
         {
-            List<(IntPtr handle, string path)> handlesCopy;
-            lock (_handleLock)
+            foreach (var (handle, fileHandle) in _handles.Snapshot())
             {
-                handlesCopy = _handleMap.Select(kvp => (kvp.Key, kvp.Value.Path)).ToList();
-            }
-            
-            // Close handles outside the lock to avoid deadlock
-            foreach (var (handle, path) in handlesCopy)
-            {
-                await CloseAsync(path, handle, cancellationToken);
+                await CloseAsync(fileHandle.Path, handle, cancellationToken).ConfigureAwait(false);
             }
             
             _logger?.LogDebug("Closed all file handles");
@@ -1010,15 +998,12 @@ namespace StorageLib.Connectors
         /// </summary>
         private FileStream? FindOpenWriteStream(string realPath)
         {
-            lock (_handleLock)
+            foreach (var (_, handle) in _handles.Snapshot())
             {
-                foreach (var handle in _handleMap.Values)
+                if (!handle.IsReadOnly && handle.Stream is FileStream stream &&
+                    string.Equals(handle.Path, realPath, System.OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 {
-                    if (!handle.IsReadOnly && handle.Stream is FileStream stream &&
-                        string.Equals(handle.Path, realPath, System.OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                    {
-                        return stream;
-                    }
+                    return stream;
                 }
             }
 
@@ -1109,7 +1094,7 @@ namespace StorageLib.Connectors
             ThrowIfDisposed();
             
             // FileHandle is always valid in our system - FUSE gives us back our own handles
-            if (!_handleMap.TryGetValue(fileHandle, out var handle))
+            if (!_handles.TryGet(fileHandle, out var handle))
                 throw new InvalidOperationException($"Invalid file handle: {fileHandle}");
 
             try
@@ -1153,15 +1138,7 @@ namespace StorageLib.Connectors
         {
             if (disposing && !_isDisposed)
             {
-                lock (_handleLock)
-                {
-                    foreach (var handle in _handleMap.Values)
-                    {
-                        handle.Stream?.Dispose();
-                    }
-                    _handleMap.Clear();
-                }
-                
+                _handles.ReleaseAll();
                 _isDisposed = true;
                 _logger?.LogDebug("LocalStorage disposed");
             }
