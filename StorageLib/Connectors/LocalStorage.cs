@@ -781,7 +781,8 @@ namespace StorageLib.Connectors
         /// Internal method to move a file. With <paramref name="overwrite"/>, an existing destination file is replaced
         /// in one step (rename(2) on POSIX, MoveFileEx with MOVEFILE_REPLACE_EXISTING on Windows): it is never missing
         /// in between, and a move that fails leaves it as it was. A link at the destination is replaced itself, not
-        /// the file it points to.
+        /// the file it points to. Only on one volume: across volumes File.Move copies the file and then deletes the
+        /// source, so the destination is not replaced in one step.
         /// </summary>
         private void MoveFileInternal(string realSourcePath, string realDestPath, bool overwrite)
         {

@@ -116,12 +116,15 @@ namespace StorageLib.Abstractions
         /// Whether <paramref name="overwrite"/> replaces an existing destination in one step, so that it is never
         /// missing in between and a failed move leaves it as it was, depends on the storage:
         /// <list type="bullet">
-        /// <item><description>LocalStorage: files yes (rename(2) on POSIX, MoveFileEx with MOVEFILE_REPLACE_EXISTING on
-        /// Windows); a destination link is replaced itself. Directories no: the destination is deleted first.</description></item>
-        /// <item><description>SshStorage: files and links yes when the server offers posix-rename@openssh.com (OpenSSH
-        /// does); otherwise, and for directories, no: the destination is removed first.</description></item>
-        /// <item><description>RcloneStorage: as SshStorage, against rclone's SFTP server; whether rclone carries the
-        /// rename out in one step depends on the remote.</description></item>
+        /// <item><description>LocalStorage: files yes on one volume (rename(2) on POSIX, MoveFileEx with
+        /// MOVEFILE_REPLACE_EXISTING on Windows); a destination link is replaced itself. Across volumes no: the file
+        /// is copied and the source deleted. Directories no: the destination is deleted first.</description></item>
+        /// <item><description>SshStorage: files and links yes only when the server offers posix-rename@openssh.com and
+        /// carries it out as rename(2), as OpenSSH does; otherwise, for directories, and when SshStorage has to fall
+        /// back to directory listings because it cannot reach SSH.NET's SFTP session, no: the destination is removed
+        /// first.</description></item>
+        /// <item><description>RcloneStorage: no. rclone 1.74.3 offers posix-rename@openssh.com but does not carry it
+        /// out in one step; the destination was measured missing during overwriting moves.</description></item>
         /// <item><description>MemoryStorage: files are replaced in one step, directories are not. It takes no lock
         /// around its file table, so concurrent changes are not safe either way.</description></item>
         /// </list>
