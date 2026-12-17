@@ -10,12 +10,12 @@ namespace StorageLib.Tests.Connectors.Sftp;
 /// renames what they use, before a release could fall back to acting on links' targets.
 /// </summary>
 [TestClass]
-public class SftpExactPathRequestsTests
+public class SftpSessionRequestsTests
 {
     [TestMethod]
     public void IsSupported_SshNetVersionOfThePackage_FindsEveryMember()
     {
-        Assert.IsTrue(SftpExactPathRequests.IsSupported);
+        Assert.IsTrue(SftpSessionRequests.IsSupported);
     }
 
     [TestMethod]
@@ -23,6 +23,6 @@ public class SftpExactPathRequestsTests
     {
         using var client = new SftpClient("127.0.0.1", "user", "password");
 
-        Assert.ThrowsExactly<SshConnectionException>(() => SftpExactPathRequests.For(client));
+        Assert.ThrowsExactly<SshConnectionException>(() => SftpSessionRequests.For(client));
     }
 }

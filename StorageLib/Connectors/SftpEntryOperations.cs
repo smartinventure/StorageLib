@@ -14,7 +14,7 @@ internal static class SftpEntryOperations
 
     /// <summary>Removes the file or link at <paramref name="path"/>; nothing there is no error.</summary>
     /// <returns>Whether something was removed.</returns>
-    public static bool DeleteFile(SftpExactPathRequests requests, string path)
+    public static bool DeleteFile(ISftpExactPathRequests requests, string path)
     {
         if (requests.TryLStat(path) is null)
         {
@@ -31,7 +31,7 @@ internal static class SftpEntryOperations
     /// </summary>
     public static void DeleteDirectory(
         SftpClient client,
-        SftpExactPathRequests requests,
+        ISftpExactPathRequests requests,
         string path,
         CancellationToken cancellationToken)
     {
@@ -58,7 +58,7 @@ internal static class SftpEntryOperations
     /// <returns>Whether an existing destination was replaced.</returns>
     public static bool Move(
         SftpClient client,
-        SftpExactPathRequests requests,
+        ISftpExactPathRequests requests,
         string source,
         string destination,
         bool overwrite,
@@ -106,7 +106,7 @@ internal static class SftpEntryOperations
     /// <summary>Removes a directory that is not a link, with everything in it.</summary>
     private static void DeleteTree(
         SftpClient client,
-        SftpExactPathRequests requests,
+        ISftpExactPathRequests requests,
         string path,
         CancellationToken cancellationToken)
     {

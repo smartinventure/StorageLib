@@ -13,11 +13,23 @@ public sealed class SshStorage : IStorage
     private readonly ConcurrentDictionary<IntPtr, SshFileHandle> _handles = new();
     private readonly SemaphoreSlim _clientLock = new(1, 1);
     private readonly ILogger<SshStorage>? _logger;
+    private readonly Func<SftpClient, ISftpExactPathRequests> _requestsFor;
     private SftpClient? _client;
     private long _nextHandle;
     private bool _isDisposed;
     private string _baseFolder = "/";
-    public SshStorage(ILogger<SshStorage>? logger = null) => _logger = logger;
+    public SshStorage(ILogger<SshStorage>? logger = null)
+        : this(SftpExactPathRequests.For, logger)
+    {
+    }
+
+    /// <summary>Lets tests choose how exact-path requests are sent.</summary>
+    internal SshStorage(Func<SftpClient, ISftpExactPathRequests> requestsFor, ILogger<SshStorage>? logger = null)
+    {
+        _requestsFor = requestsFor;
+        _logger = logger;
+    }
+
     public EnumStorageType Type { get => EnumStorageType.SSH; set { } }
     public string BaseFolderOrContainer { get => _baseFolder; set => _baseFolder = SshPath.NormalizeBase(value); }
     public string ConnectionString { get; set; } = string.Empty;
@@ -198,7 +210,7 @@ public sealed class SshStorage : IStorage
         string resolved = ResolvePath(path);
         await ExecuteAsync(client =>
         {
-            SftpEntryOperations.DeleteDirectory(client, SftpExactPathRequests.For(client), resolved, cancellationToken);
+            SftpEntryOperations.DeleteDirectory(client, _requestsFor(client), resolved, cancellationToken);
             ForEachOpenHandle(handle => handle.ForgetName(resolved));
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -239,7 +251,7 @@ public sealed class SshStorage : IStorage
         string path = ResolvePath(filePath);
         await ExecuteAsync(client =>
         {
-            if (SftpEntryOperations.DeleteFile(SftpExactPathRequests.For(client), path))
+            if (SftpEntryOperations.DeleteFile(_requestsFor(client), path))
             {
                 ForEachOpenHandle(handle => handle.ForgetName(path));
             }
@@ -257,7 +269,7 @@ public sealed class SshStorage : IStorage
         await ExecuteAsync(client =>
         {
             bool isReplaced = SftpEntryOperations.Move(
-                client, SftpExactPathRequests.For(client), source, destination, overwrite, cancellationToken);
+                client, _requestsFor(client), source, destination, overwrite, cancellationToken);
             // Handles open on the replaced destination keep their file, but its name now belongs to the source.
             ForEachOpenHandle(handle =>
             {

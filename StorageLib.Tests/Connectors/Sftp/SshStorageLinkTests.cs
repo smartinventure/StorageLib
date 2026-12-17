@@ -18,6 +18,10 @@ public class SshStorageLinkTests
 
     private FakeSftpServer _server = null!;
 
+    /// <summary>The storage under test; <see cref="SshStorageLinkTestsListing"/> runs the same tests through listings.</summary>
+    protected virtual SshStorage CreateStorage(FakeSftpServer server, string baseFolder) =>
+        SshNetInternals.CreateStorage(server, baseFolder);
+
     [TestInitialize]
     public void CreateServer()
     {
@@ -31,7 +35,7 @@ public class SshStorageLinkTests
     public async Task DeleteAsync_PathIsLinkToFile_RemovesTheLinkAndKeepsTheTarget()
     {
         _server.AddLink("/base/link", OutsideFile);
-        using SshStorage storage = SshNetInternals.CreateStorage(_server, Base);
+        using SshStorage storage = CreateStorage(_server, Base);
 
         await storage.DeleteAsync("/link");
 
@@ -46,7 +50,7 @@ public class SshStorageLinkTests
         _server.AddFile("/base/dir/own.txt", [1]);
         _server.AddLink("/base/dir/to-folder", OutsideFolder);
         _server.AddLink("/base/dir/to-file", OutsideFile);
-        using SshStorage storage = SshNetInternals.CreateStorage(_server, Base);
+        using SshStorage storage = CreateStorage(_server, Base);
 
         await storage.DeleteDirectoryAsync("/dir");
 
@@ -58,7 +62,7 @@ public class SshStorageLinkTests
     public async Task DeleteDirectoryAsync_PathIsLinkToDirectory_RemovesOnlyTheLink()
     {
         _server.AddLink("/base/dirlink", OutsideFolder);
-        using SshStorage storage = SshNetInternals.CreateStorage(_server, Base);
+        using SshStorage storage = CreateStorage(_server, Base);
 
         await storage.DeleteDirectoryAsync("/dirlink");
 
@@ -71,7 +75,7 @@ public class SshStorageLinkTests
     {
         _server.AddFile("/base/new.txt", [1, 2]);
         _server.AddLink("/base/current", OutsideFile);
-        using SshStorage storage = SshNetInternals.CreateStorage(_server, Base);
+        using SshStorage storage = CreateStorage(_server, Base);
 
         await storage.MoveAsync("/new.txt", "/current", overwrite: true);
 
@@ -87,7 +91,7 @@ public class SshStorageLinkTests
         _server.PosixRenameSupport = FakePosixRename.NotOffered;
         _server.AddFile("/base/new.txt", [1, 2]);
         _server.AddLink("/base/current", OutsideFile);
-        using SshStorage storage = SshNetInternals.CreateStorage(_server, Base);
+        using SshStorage storage = CreateStorage(_server, Base);
 
         await storage.MoveAsync("/new.txt", "/current", overwrite: true);
 
@@ -100,7 +104,7 @@ public class SshStorageLinkTests
     public async Task MoveAsync_SourceIsLink_MovesTheLinkItself()
     {
         _server.AddLink("/base/link", OutsideFile);
-        using SshStorage storage = SshNetInternals.CreateStorage(_server, Base);
+        using SshStorage storage = CreateStorage(_server, Base);
 
         await storage.MoveAsync("/link", "/moved", overwrite: false);
 
