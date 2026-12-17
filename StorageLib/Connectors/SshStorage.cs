@@ -63,9 +63,8 @@ public sealed class SshStorage : IStorage
         CancellationToken cancellationToken = default)
     {
         string path = ResolvePath(realPath);
-        bool canWrite = FuseFlags.IsWriteAccess(flags) || flags.HasFlag(OpenFlags.Create);
         FileMode mode = SshPath.GetFileMode(flags);
-        FileAccess access = canWrite ? FileAccess.ReadWrite : FileAccess.Read;
+        FileAccess access = CanWrite(flags) ? FileAccess.ReadWrite : FileAccess.Read;
 
         if (flags.HasFlag(OpenFlags.CreateParentDirectories))
         {
@@ -76,30 +75,10 @@ public sealed class SshStorage : IStorage
             }
         }
 
-        Stream stream = await ExecuteAsync(
-            client => client.Open(path, mode, access),
+        // Opened and registered under the client lock: a rename in between would pass the new handle by.
+        return await ExecuteAsync(
+            client => AddHandle(path, client.Open(path, mode, access), flags),
             cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (flags.HasFlag(OpenFlags.Append))
-            {
-                stream.Seek(0, SeekOrigin.End);
-            }
-
-            var handle = new SshFileHandle(path, stream, !canWrite);
-            IntPtr id = new(Interlocked.Increment(ref _nextHandle));
-            if (!_handles.TryAdd(id, handle))
-            {
-                throw new InvalidOperationException("Could not allocate an SFTP file handle.");
-            }
-
-            return id;
-        }
-        catch
-        {
-            stream.Dispose();
-            throw;
-        }
     }
 
     public async Task CloseAsync(string path, IntPtr fileHandle, CancellationToken cancellationToken = default)
@@ -505,6 +484,33 @@ public sealed class SshStorage : IStorage
         await ExecuteAsync(
             client => SftpOperations.CreateDirectoryPath(client, path),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool CanWrite(OpenFlags flags) => FuseFlags.IsWriteAccess(flags) || flags.HasFlag(OpenFlags.Create);
+
+    private IntPtr AddHandle(string path, Stream stream, OpenFlags flags)
+    {
+        try
+        {
+            if (flags.HasFlag(OpenFlags.Append))
+            {
+                stream.Seek(0, SeekOrigin.End);
+            }
+
+            var handle = new SshFileHandle(path, stream, !CanWrite(flags));
+            IntPtr id = new(Interlocked.Increment(ref _nextHandle));
+            if (!_handles.TryAdd(id, handle))
+            {
+                throw new InvalidOperationException("Could not allocate an SFTP file handle.");
+            }
+
+            return id;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
