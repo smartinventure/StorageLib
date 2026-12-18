@@ -71,6 +71,10 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
+2.3.2:
+- LocalStorage: SetTimesAsync sets the times of a directory on Windows too. Before, it opened the directory as a
+  file, which Windows refuses (UnauthorizedAccessException). Files, and other systems, are unaffected.
+
 2.3.1:
 - MemoryStorage: a handle refers to the file it opened, not to the path it was opened with, as on POSIX (and
   LocalStorage on Linux). Writes and truncates through a handle follow the file when MoveAsync renames it, or a

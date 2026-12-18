@@ -640,6 +640,31 @@ namespace StorageLib.Tests.Connectors
             Assert.AreEqual(newModifiedTime, fileInfo.LastModified);
         }
 
+        // 2.3.1 failed here on Windows only, which does not open a directory as a file.
+        [TestMethod]
+        public async Task SetTimesAsync_Directory_UpdatesItsTimesOnly()
+        {
+            await _storage.InitializeAsync(string.Empty, _testBaseDir);
+            await _storage.CreateDirectoryAsync("/time_dir/inner");
+            DateTime newAccessTime = new DateTime(2023, 1, 1, 12, 0, 0);
+            DateTime newModifiedTime = new DateTime(2023, 1, 2, 12, 0, 0);
+
+            await _storage.SetTimesAsync("/time_dir", newAccessTime, newModifiedTime);
+
+            Assert.AreEqual(newModifiedTime, Directory.GetLastWriteTime(Path.Combine(_testBaseDir, "time_dir")));
+            Assert.AreEqual(newModifiedTime, (await _storage.GetFileInfoAsync("/time_dir")).LastModified);
+            Assert.AreNotEqual(newModifiedTime, (await _storage.GetFileInfoAsync("/time_dir/inner")).LastModified);
+        }
+
+        [TestMethod]
+        public async Task SetTimesAsync_MissingPath_ThrowsFileNotFound()
+        {
+            await _storage.InitializeAsync(string.Empty, _testBaseDir);
+
+            await Assert.ThrowsExceptionAsync<FileNotFoundException>(
+                () => _storage.SetTimesAsync("/missing", DateTime.Now, DateTime.Now));
+        }
+
         [TestMethod]
         public async Task SetTimesAsync_FileOpenWithUnwrittenData_TimesSurviveTheClose()
         {

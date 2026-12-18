@@ -970,9 +970,8 @@ namespace StorageLib.Connectors
                 
                 try
                 {
-                    File.SetLastAccessTime(realPath, accessTime);
-                    File.SetLastWriteTime(realPath, modifiedTime);
-                    
+                    SetTimesByPath(realPath, accessTime, modifiedTime);
+
                     _logger?.LogDebug("Updated times for {Path}", realPath);
                 }
                 catch (Exception ex)
@@ -981,6 +980,20 @@ namespace StorageLib.Connectors
                     throw;
                 }
             }, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static void SetTimesByPath(string realPath, DateTime accessTime, DateTime modifiedTime)
+        {
+            // Windows opens the entry for this, and refuses to open a directory as a file.
+            if (Directory.Exists(realPath))
+            {
+                Directory.SetLastAccessTime(realPath, accessTime);
+                Directory.SetLastWriteTime(realPath, modifiedTime);
+                return;
+            }
+
+            File.SetLastAccessTime(realPath, accessTime);
+            File.SetLastWriteTime(realPath, modifiedTime);
         }
 
         /// <summary>
