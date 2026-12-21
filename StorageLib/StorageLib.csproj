@@ -16,7 +16,7 @@
     <AssemblyName>StorageLib</AssemblyName>
     <RootNamespace>StorageLib</RootNamespace>
     <!-- 2.0: BREAKING — IStorage.ReadAsync/WriteAsync now return Task<int> (bytes transferred). -->
-    <VersionPrefix>2.3</VersionPrefix>
+    <VersionPrefix>2.4</VersionPrefix>
     <VersionSuffix Condition="'$(Configuration)' == 'Debug'">dev</VersionSuffix>
     <Authors>Smart In Venture GmbH</Authors>
     <Company>Smart In Venture GmbH</Company>
