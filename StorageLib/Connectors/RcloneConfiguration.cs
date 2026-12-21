@@ -7,6 +7,7 @@ internal static class RcloneConfiguration
     private const int MinimumStartupTimeoutSeconds = 1;
     private const int MaximumStartupTimeoutSeconds = 300;
     private const int MaximumUploadDrainSeconds = 600;
+    private const int MaximumDirectoryCacheSeconds = 86400;
 
     public static RcloneConnectionOptions Parse(string connectionString)
     {
@@ -50,6 +51,13 @@ internal static class RcloneConfiguration
             throw new ArgumentOutOfRangeException(
                 nameof(options.UploadDrainTimeoutSeconds),
                 $"The upload drain timeout must be between 0 and {MaximumUploadDrainSeconds} seconds.");
+        }
+
+        if (options.DirectoryCacheSeconds is < 0 or > MaximumDirectoryCacheSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.DirectoryCacheSeconds),
+                $"The folder cache time must be between 0 and {MaximumDirectoryCacheSeconds} seconds.");
         }
     }
 

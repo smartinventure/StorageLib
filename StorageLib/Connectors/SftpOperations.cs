@@ -6,8 +6,18 @@ namespace StorageLib.Connectors;
 
 internal static class SftpOperations
 {
+    /// <summary>
+    /// Makes the folder and the ones above it that are missing. Asked before almost every new file, where the
+    /// folder is nearly always there, so that is asked first: over a cloud each question may cost a round trip,
+    /// and walking down from the root costs one per level.
+    /// </summary>
     public static void CreateDirectoryPath(SftpClient client, string path)
     {
+        if (client.Exists(path))
+        {
+            return;
+        }
+
         string current = "/";
         foreach (string segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {

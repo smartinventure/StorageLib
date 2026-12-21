@@ -60,4 +60,14 @@ public sealed class RcloneConnectionOptions
     /// How long rclone keeps a buffered copy after it has been uploaded, in hours.
     /// </summary>
     public int WriteCacheMaxAgeHours { get; set; } = 1;
+
+    /// <summary>
+    /// How long rclone remembers a folder's listing, in seconds (<c>--dir-cache-time</c>). Zero keeps rclone's
+    /// default of five minutes. Every folder rclone does not remember costs a request to the remote before a
+    /// file in it can be looked up or created, and on Google Drive one request per folder level. Raise it only
+    /// for a remote that reports its changes (rclone's <c>ChangeNotify</c>, such as Google Drive or OneDrive):
+    /// rclone then still sees changes made elsewhere within its poll interval. Elsewhere such a change would
+    /// stay hidden for as long as the listing is remembered.
+    /// </summary>
+    public int DirectoryCacheSeconds { get; set; }
 }

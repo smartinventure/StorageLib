@@ -115,6 +115,7 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
                 _logger?.LogInformation(
                     "Rclone SFTP connector started for remote {RemoteName} on loopback",
                     options.RemoteName);
+                _ = WarmUpFolderCacheAsync(_remoteControl, options.RemoteName);
             }
             catch
             {
@@ -302,6 +303,12 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
             startInfo.ArgumentList.Add(options.CacheFolder);
         }
 
+        if (options.DirectoryCacheSeconds > 0)
+        {
+            startInfo.ArgumentList.Add("--dir-cache-time");
+            startInfo.ArgumentList.Add($"{options.DirectoryCacheSeconds}s");
+        }
+
         if (options.IsReadOnly)
         {
             startInfo.ArgumentList.Add("--read-only");
@@ -340,6 +347,21 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
         }
 
         return new Process { StartInfo = startInfo };
+    }
+
+    // Best effort: a mount that could not warm up only answers its first lookups more slowly.
+    private async Task WarmUpFolderCacheAsync(RcloneRemoteControl? remoteControl, string remoteName)
+    {
+        if (remoteControl is null)
+        {
+            return;
+        }
+
+        bool isTaken = await remoteControl.WarmUpFolderCacheAsync(CancellationToken.None).ConfigureAwait(false);
+        if (!isTaken)
+        {
+            _logger?.LogDebug("Rclone did not read ahead the folders of remote {RemoteName}", remoteName);
+        }
     }
 
     private static async Task<SshStorage> WaitForSftpAsync(
