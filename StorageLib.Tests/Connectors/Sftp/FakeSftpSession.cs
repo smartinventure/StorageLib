@@ -62,6 +62,7 @@ public class FakeSftpSession : DispatchProxy
         "RequestStat" => SshNetInternals.Attributes(_server.Stat((string)args[0]!)),
         "RequestRemove" => Run(() => _server.Remove((string)args[0]!)),
         "RequestRmDir" => Run(() => _server.RemoveDirectory((string)args[0]!)),
+        "RequestMkDir" => Run(() => _server.MakeDirectory((string)args[0]!)),
         "RequestRename" => Run(() => _server.Rename((string)args[0]!, (string)args[1]!)),
         "RequestPosixRename" => Run(() => _server.PosixRename((string)args[0]!, (string)args[1]!)),
         "RequestOpenDir" => Register(new OpenItem(null, _server.ReadDirectory((string)args[0]!))),

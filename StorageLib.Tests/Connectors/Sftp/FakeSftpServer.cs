@@ -29,6 +29,9 @@ public sealed class FakeSftpServer
 
     public List<string> Requests { get; } = [];
 
+    /// <summary>The paths asked about with STAT or LSTAT, each one a round trip on a real server.</summary>
+    public List<string> Lookups { get; } = [];
+
     public void AddDirectory(string path) => Add(path, FakeSftpNode.Directory());
 
     public void AddFile(string path, byte[] content) => Add(path, FakeSftpNode.File(content));
@@ -68,6 +71,7 @@ public sealed class FakeSftpServer
     {
         lock (_gate)
         {
+            Lookups.Add(path);
             return Node(path, followLast: false);
         }
     }
@@ -76,7 +80,29 @@ public sealed class FakeSftpServer
     {
         lock (_gate)
         {
+            Lookups.Add(path);
             return Node(path, followLast: true);
+        }
+    }
+
+    /// <summary>Makes a folder in a folder that is there, as MKDIR does.</summary>
+    public void MakeDirectory(string path)
+    {
+        lock (_gate)
+        {
+            Requests.Add($"MKDIR {path}");
+            string key = Resolve(path, followLast: false);
+            if (_entries.ContainsKey(key))
+            {
+                throw Failure($"{path} exists");
+            }
+
+            if (_entries.GetValueOrDefault(ParentOf(key))?.Kind != FakeSftpNodeKind.Directory)
+            {
+                throw NotFound(path);
+            }
+
+            _entries[key] = FakeSftpNode.Directory();
         }
     }
 

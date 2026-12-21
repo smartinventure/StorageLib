@@ -92,6 +92,37 @@ public class RcloneStorageTests
     }
 
     [TestMethod]
+    public void CreateProcess_DirectoryCacheTime_IsPassedToRclone()
+    {
+        var options = new RcloneConnectionOptions
+        {
+            RemoteName = "remote",
+            ExecutablePath = "rclone",
+            ConfigPath = "config",
+            DirectoryCacheSeconds = 3600
+        };
+
+        using var process = RcloneStorage.CreateProcess(Request(options));
+
+        CollectionAssert.IsSubsetOf(new[] { "--dir-cache-time", "3600s" }, process.StartInfo.ArgumentList.ToArray());
+    }
+
+    [TestMethod]
+    public void CreateProcess_NoDirectoryCacheTime_KeepsRclonesDefault()
+    {
+        var options = new RcloneConnectionOptions
+        {
+            RemoteName = "remote",
+            ExecutablePath = "rclone",
+            ConfigPath = "config"
+        };
+
+        using var process = RcloneStorage.CreateProcess(Request(options));
+
+        Assert.IsFalse(process.StartInfo.ArgumentList.Contains("--dir-cache-time"));
+    }
+
+    [TestMethod]
     public void CreateProcess_WithRemoteControl_KeepsCredentialsOutOfTheCommandLine()
     {
         var options = new RcloneConnectionOptions

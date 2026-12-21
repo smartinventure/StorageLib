@@ -59,6 +59,14 @@ internal sealed class RcloneRemoteControl : IDisposable
         }
     }
 
+    /// <summary>
+    /// Has rclone read the listing of the served folder in the background, so the first lookups after a mount
+    /// find it in rclone's folder cache instead of each waiting for the remote. Only the top folder: reading
+    /// all of a large cloud would cost thousands of requests. Returns false when rclone did not take it.
+    /// </summary>
+    public async Task<bool> WarmUpFolderCacheAsync(CancellationToken cancellationToken) =>
+        await PostAsync("vfs/refresh?_async=true", cancellationToken).ConfigureAwait(false) is not null;
+
     public void Dispose()
     {
         if (_isDisposed)
