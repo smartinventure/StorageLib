@@ -80,9 +80,16 @@ public class RcloneStorageIntegrationTests
         using (RcloneStorage storage = await OpenStorageAsync(options => options.UseReadCache = true))
         {
             Assert.AreEqual(FileLength, (await ReadFileAsync(storage)).Length);
+            await Task.Delay(TimeSpan.FromSeconds(6)); // rclone notes what it has 5 s after the last close.
         }
 
-        Assert.IsTrue(Directory.GetFiles(Path.Combine(CacheFolder, "vfs"), "data.bin", SearchOption.AllDirectories).Length == 1);
+        string description = Directory.GetFiles(Path.Combine(CacheFolder, "vfsMeta"), "data.bin", SearchOption.AllDirectories).Single();
+        using (var described = JsonDocument.Parse(await File.ReadAllTextAsync(description)))
+        {
+            JsonElement part = described.RootElement.GetProperty("Rs").EnumerateArray().Single();
+            Assert.AreEqual(FileLength, part.GetProperty("Size").GetInt32(), "What was read has to be known after a restart.");
+        }
+
         byte[] changed = [.. Enumerable.Repeat((byte)7, FileLength)];
         await File.WriteAllBytesAsync(file, changed);
         using (RcloneStorage storage = await OpenStorageAsync(options => options.UseReadCache = true))
