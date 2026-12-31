@@ -71,6 +71,11 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
+2.5.2:
+- MemoryStorage: files created, renamed, listed or deleted at the same time are no longer lost. Only opening a file took
+  a lock; the file tables could miss entries, or break for good ("Operations that change non-concurrent collections must
+  have exclusive access").
+
 2.5.1:
 - RcloneStorage: reading over a slow line is fast again. StorageLib asked rclone for up to 3 MB ahead in many small
   requests; they arrived out of order, and rclone started the download over and over. On a line of 1 MB/s a file was

@@ -1115,8 +1115,11 @@ namespace StorageLib.Connectors
             if (disposing && !_isDisposed)
             {
                 _handles.ReleaseAll();
-                _memoryFiles.Clear();
-                _directoryContents.Clear();
+                lock (_tableLock)
+                {
+                    _memoryFiles.Clear();
+                    _directoryContents.Clear();
+                }
 
                 _isDisposed = true;
                 _logger?.LogDebug("MemoryStorage disposed");
