@@ -67,6 +67,13 @@ internal sealed class RcloneRemoteControl : IDisposable
     public async Task<bool> WarmUpFolderCacheAsync(CancellationToken cancellationToken) =>
         await PostAsync("vfs/refresh?_async=true", cancellationToken).ConfigureAwait(false) is not null;
 
+    /// <summary>
+    /// The same for every folder below, for a remote that lists them all in a few requests. rclone goes on answering
+    /// while it reads. Returns false when rclone did not take it.
+    /// </summary>
+    public async Task<bool> ReadAllFoldersAheadAsync(CancellationToken cancellationToken) =>
+        await PostAsync("vfs/refresh?recursive=true&_async=true", cancellationToken).ConfigureAwait(false) is not null;
+
     public void Dispose()
     {
         if (_isDisposed)

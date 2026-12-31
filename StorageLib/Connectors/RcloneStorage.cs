@@ -19,6 +19,16 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
     /// </summary>
     private const string OutOfOrderReadWait = "1s";
 
+    /// <summary>
+    /// How a file is downloaded into the read cache: this many parts at once, of this size. A single download from a
+    /// remote far away uses only a part of the line.
+    /// </summary>
+    private const string ReadCacheStreams = "8";
+    private const string ReadCacheStreamSize = "4M";
+
+    /// <summary>Folders are only read ahead once nothing was asked for this long, so nobody waits because of it.</summary>
+    private static readonly TimeSpan QuietBeforeReadingAhead = TimeSpan.FromSeconds(10);
+
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly ILogger<RcloneStorage>? _logger;
     private Process? _process;
@@ -31,6 +41,7 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
     private string? _ownedConfigPath;
     private long _maxReadBytesPerSecond;
     private long _maxWriteBytesPerSecond;
+    private long _lastRequestTicks = Environment.TickCount64;
     private bool _isDisposed;
 
     public RcloneStorage(ILogger<RcloneStorage>? logger = null) => _logger = logger;
@@ -92,7 +103,7 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
                 var sftp = RcloneEndpoint.CreateOnFreePort();
                 // The control interface is only worth having where rclone holds files back: it is how the
                 // shutdown finds out whether anything is still waiting to go up.
-                RcloneEndpoint? remoteControl = !options.IsReadOnly && options.UseWriteCache
+                RcloneEndpoint? remoteControl = !options.IsReadOnly && (options.UseWriteCache || options.UseReadCache)
                     ? RcloneEndpoint.CreateOnFreePort()
                     : null;
                 process = CreateProcess(new RcloneProcessRequest(options, target, sftp, remoteControl));
@@ -122,7 +133,7 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
                 _logger?.LogInformation(
                     "Rclone SFTP connector started for remote {RemoteName} on loopback",
                     options.RemoteName);
-                _ = WarmUpFolderCacheAsync(_remoteControl, options.RemoteName);
+                _ = WarmUpFolderCacheAsync(_remoteControl, options);
             }
             catch
             {
@@ -318,32 +329,12 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
             startInfo.ArgumentList.Add($"{options.DirectoryCacheSeconds}s");
         }
 
-        if (options.IsReadOnly)
+        if (options.UseUploadDates)
         {
-            startInfo.ArgumentList.Add("--read-only");
+            startInfo.ArgumentList.Add("--use-server-modtime");
         }
-        else if (options.UseWriteCache)
-        {
-            // "writes" buffers the file locally and uploads it on close, so a program may save in any
-            // order and rclone gets to retry a flaky connection. The cost is that a finished save means
-            // "on this computer"; the control interface below is what lets us wait for the rest.
-            startInfo.ArgumentList.Add("--vfs-cache-mode");
-            startInfo.ArgumentList.Add("writes");
-            startInfo.ArgumentList.Add("--vfs-write-back");
-            startInfo.ArgumentList.Add($"{Math.Max(0, options.WriteBackSeconds)}s");
-            startInfo.ArgumentList.Add("--vfs-cache-max-size");
-            startInfo.ArgumentList.Add($"{Math.Max(1, options.WriteCacheSizeMegabytes)}M");
-            startInfo.ArgumentList.Add("--vfs-cache-max-age");
-            startInfo.ArgumentList.Add($"{Math.Max(1, options.WriteCacheMaxAgeHours)}h");
-        }
-        else
-        {
-            // Without a buffer rclone serves in mode "off": every write goes to the remote as it arrives
-            // and closing the file is what commits and verifies it. Nothing can be left behind, but a file
-            // has to be written from start to end and cannot be opened for reading and writing at once.
-            startInfo.ArgumentList.Add("--vfs-cache-mode");
-            startInfo.ArgumentList.Add("off");
-        }
+
+        AddCacheArguments(startInfo.ArgumentList, options);
 
         if (request.RemoteControl is not null)
         {
@@ -358,8 +349,65 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
         return new Process { StartInfo = startInfo };
     }
 
+    private static void AddCacheArguments(ICollection<string> arguments, RcloneConnectionOptions options)
+    {
+        if (options.IsReadOnly)
+        {
+            arguments.Add("--read-only");
+        }
+
+        bool isWriteCached = !options.IsReadOnly && (options.UseWriteCache || options.UseReadCache);
+        if (options.UseReadCache)
+        {
+            // "full" does what "writes" does and also keeps the parts of files that were read.
+            arguments.Add("--vfs-cache-mode");
+            arguments.Add("full");
+            arguments.Add("--vfs-read-chunk-streams");
+            arguments.Add(ReadCacheStreams);
+            arguments.Add("--vfs-read-chunk-size");
+            arguments.Add(ReadCacheStreamSize);
+        }
+        else if (isWriteCached)
+        {
+            // "writes" buffers the file locally and uploads it on close, so a program may save in any
+            // order and rclone gets to retry a flaky connection. The cost is that a finished save means
+            // "on this computer"; the control interface below is what lets us wait for the rest.
+            arguments.Add("--vfs-cache-mode");
+            arguments.Add("writes");
+        }
+        else if (!options.IsReadOnly)
+        {
+            // Without a buffer rclone serves in mode "off": every write goes to the remote as it arrives
+            // and closing the file is what commits and verifies it. Nothing can be left behind, but a file
+            // has to be written from start to end and cannot be opened for reading and writing at once.
+            arguments.Add("--vfs-cache-mode");
+            arguments.Add("off");
+        }
+
+        if (isWriteCached)
+        {
+            arguments.Add("--vfs-write-back");
+            arguments.Add($"{Math.Max(0, options.WriteBackSeconds)}s");
+        }
+
+        if (!isWriteCached && !options.UseReadCache)
+        {
+            return;
+        }
+
+        arguments.Add("--vfs-cache-max-size");
+        arguments.Add($"{Math.Max(1, options.WriteCacheSizeMegabytes)}M");
+        arguments.Add("--vfs-cache-max-age");
+        arguments.Add($"{Math.Max(1, options.WriteCacheMaxAgeHours)}h");
+        if (options.CacheMinimumFreeMegabytes > 0)
+        {
+            arguments.Add("--vfs-cache-min-free-space");
+            arguments.Add($"{options.CacheMinimumFreeMegabytes}M");
+        }
+    }
+
     // Best effort: a mount that could not warm up only answers its first lookups more slowly.
-    private async Task WarmUpFolderCacheAsync(RcloneRemoteControl? remoteControl, string remoteName)
+    private async Task WarmUpFolderCacheAsync(RcloneRemoteControl? remoteControl, RcloneConnectionOptions options)
     {
         if (remoteControl is null)
         {
@@ -369,8 +417,32 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
         bool isTaken = await remoteControl.WarmUpFolderCacheAsync(CancellationToken.None).ConfigureAwait(false);
         if (!isTaken)
         {
-            _logger?.LogDebug("Rclone did not read ahead the folders of remote {RemoteName}", remoteName);
+            _logger?.LogDebug("Rclone did not read ahead the folders of remote {RemoteName}", options.RemoteName);
+            return;
         }
+
+        if (options.ReadFoldersAhead && await WaitUntilQuietAsync(remoteControl).ConfigureAwait(false))
+        {
+            await remoteControl.ReadAllFoldersAheadAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Returns false when the connection was closed before it became quiet.</summary>
+    private async Task<bool> WaitUntilQuietAsync(RcloneRemoteControl remoteControl)
+    {
+        Interlocked.Exchange(ref _lastRequestTicks, Environment.TickCount64);
+        while (ReferenceEquals(_remoteControl, remoteControl))
+        {
+            TimeSpan quiet = TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastRequestTicks));
+            if (quiet >= QuietBeforeReadingAhead)
+            {
+                return true;
+            }
+
+            await Task.Delay(QuietBeforeReadingAhead - quiet).ConfigureAwait(false);
+        }
+
+        return false;
     }
 
     private static async Task<SshStorage> WaitForSftpAsync(
@@ -601,6 +673,7 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
     private SshStorage GetStorage()
     {
         ThrowIfDisposed();
+        Interlocked.Exchange(ref _lastRequestTicks, Environment.TickCount64);
         return _storage ?? throw new InvalidOperationException("Rclone storage is not initialized.");
     }
 

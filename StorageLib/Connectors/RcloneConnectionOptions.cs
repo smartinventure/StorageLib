@@ -51,13 +51,13 @@ public sealed class RcloneConnectionOptions
     public int WriteBackSeconds { get; set; } = 5;
 
     /// <summary>
-    /// Upper bound on rclone's own write buffer, in megabytes. This is rclone's staging area for files on
-    /// their way up and is separate from FolderMagic's content cache.
+    /// Upper bound on what rclone keeps in <see cref="CacheFolder"/>, in megabytes: files on their way up and, with
+    /// <see cref="UseReadCache"/>, what was read. Files not uploaded yet stay even beyond it.
     /// </summary>
     public int WriteCacheSizeMegabytes { get; set; } = 4096;
 
     /// <summary>
-    /// How long rclone keeps a buffered copy after it has been uploaded, in hours.
+    /// How long rclone keeps a copy after it was last used, in hours. A file not uploaded yet stays.
     /// </summary>
     public int WriteCacheMaxAgeHours { get; set; } = 1;
 
@@ -70,4 +70,33 @@ public sealed class RcloneConnectionOptions
     /// stay hidden for as long as the listing is remembered.
     /// </summary>
     public int DirectoryCacheSeconds { get; set; }
+
+    /// <summary>
+    /// Whether rclone also keeps what is read (<c>--vfs-cache-mode full</c>), in <see cref="CacheFolder"/> and
+    /// within the same size and age as buffered writes. It keeps the parts of a file that were really read, notices
+    /// when the file has changed on the remote, and downloads a large file in several parts at once. Works for
+    /// read-only connections too. Implies <see cref="UseWriteCache"/> where writing is allowed.
+    /// </summary>
+    public bool UseReadCache { get; set; }
+
+    /// <summary>
+    /// How much of the disk holding <see cref="CacheFolder"/> the cache leaves free, in megabytes. rclone drops
+    /// copies that are not in use, the oldest first, to keep to it. Zero sets no such limit.
+    /// </summary>
+    public int CacheMinimumFreeMegabytes { get; set; }
+
+    /// <summary>
+    /// Whether files show when they were uploaded instead of their original date (<c>--use-server-modtime</c>).
+    /// Object storage such as S3 keeps the original date where a listing does not show it, so rclone has to ask
+    /// for every single file, which makes large folders very slow. Has no effect on other remotes. Leave it off
+    /// where dates are compared between storages.
+    /// </summary>
+    public bool UseUploadDates { get; set; }
+
+    /// <summary>
+    /// Whether all folders are read ahead once the connection has been quiet for a while, instead of only the top
+    /// one. Only for a remote that lists everything in a few requests (rclone's <c>ListR</c>) and reports its
+    /// changes; elsewhere it costs a request per folder. Raise <see cref="DirectoryCacheSeconds"/> along with it.
+    /// </summary>
+    public bool ReadFoldersAhead { get; set; }
 }

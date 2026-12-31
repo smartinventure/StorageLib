@@ -72,7 +72,74 @@ public class RcloneStorageIntegrationTests
         await Assert.ThrowsExactlyAsync<FileNotFoundException>(() => storage.GetFileInfoAsync("/missing.bin"));
     }
 
-    private async Task<RcloneStorage> OpenStorageAsync()
+    [TestMethod]
+    public async Task ReadAsync_WithReadCache_KeepsTheFileAndSeesAChangeMadeElsewhere()
+    {
+        string file = Path.Combine(_rootFolder, "backend", "data.bin");
+        await File.WriteAllBytesAsync(file, new byte[FileLength]);
+        using (RcloneStorage storage = await OpenStorageAsync(options => options.UseReadCache = true))
+        {
+            Assert.AreEqual(FileLength, (await ReadFileAsync(storage)).Length);
+        }
+
+        Assert.IsTrue(Directory.GetFiles(Path.Combine(CacheFolder, "vfs"), "data.bin", SearchOption.AllDirectories).Length == 1);
+        byte[] changed = [.. Enumerable.Repeat((byte)7, FileLength)];
+        await File.WriteAllBytesAsync(file, changed);
+        using (RcloneStorage storage = await OpenStorageAsync(options => options.UseReadCache = true))
+        {
+            CollectionAssert.AreEqual(changed, await ReadFileAsync(storage));
+        }
+
+        Assert.AreEqual(0, RcloneCacheFolder.CountPendingUploads(CacheFolder));
+        Assert.AreEqual((1, 0), RcloneCacheFolder.Clear(CacheFolder));
+    }
+
+    [TestMethod]
+    public async Task CountPendingUploads_StoppedBeforeTheUpload_CountsTheFileUntilItArrived()
+    {
+        byte[] saved = [1, 2, 3];
+        void StopAtOnce(RcloneConnectionOptions options)
+        {
+            options.UseReadCache = true;
+            options.WriteBackSeconds = 60;
+            options.UploadDrainTimeoutSeconds = 0;
+        }
+
+        using (RcloneStorage storage = await OpenStorageAsync(StopAtOnce))
+        {
+            IntPtr handle = await storage.OpenAsync(FilePath, OpenFlags.Create | OpenFlags.ReadWrite | OpenFlags.Truncate);
+            await WriteAsync(storage, handle, 0, saved);
+            await storage.CloseAsync(FilePath, handle);
+        }
+
+        Assert.AreEqual(1, RcloneCacheFolder.CountPendingUploads(CacheFolder));
+        Assert.AreEqual((0, 1), RcloneCacheFolder.Clear(CacheFolder));
+
+        using (RcloneStorage storage = await OpenStorageAsync(options => options.UseReadCache = true))
+        {
+            await storage.ShutdownAsync();
+        }
+
+        CollectionAssert.AreEqual(saved, await File.ReadAllBytesAsync(Path.Combine(_rootFolder, "backend", "data.bin")));
+        Assert.AreEqual(0, RcloneCacheFolder.CountPendingUploads(CacheFolder));
+    }
+
+    private string CacheFolder => Path.Combine(_rootFolder, "cache");
+
+    private static async Task<byte[]> ReadFileAsync(IStorage storage)
+    {
+        IntPtr handle = await storage.OpenAsync(FilePath, OpenFlags.ReadOnly);
+        try
+        {
+            return await ReadAsync(storage, handle, 0, FileLength);
+        }
+        finally
+        {
+            await storage.CloseAsync(FilePath, handle);
+        }
+    }
+
+    private async Task<RcloneStorage> OpenStorageAsync(Action<RcloneConnectionOptions>? change = null)
     {
         string? rclonePath = Environment.GetEnvironmentVariable(RclonePathVariable);
         if (string.IsNullOrWhiteSpace(rclonePath) || !File.Exists(rclonePath))
@@ -88,9 +155,11 @@ public class RcloneStorageIntegrationTests
             RemoteName = RemoteName,
             ExecutablePath = rclonePath!,
             ConfigPath = configPath,
-            CacheFolder = Path.Combine(_rootFolder, "cache"),
+            CacheFolder = CacheFolder,
             WriteBackSeconds = 1,
         };
+
+        change?.Invoke(options);
 
         var storage = new RcloneStorage();
         await storage.InitializeAsync(JsonSerializer.Serialize(options), string.Empty);

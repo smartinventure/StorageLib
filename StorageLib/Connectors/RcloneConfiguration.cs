@@ -46,6 +46,13 @@ internal static class RcloneConfiguration
                 nameof(options.CacheFolder));
         }
 
+        if (options.CacheMinimumFreeMegabytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.CacheMinimumFreeMegabytes),
+                "The space the cache leaves free cannot be negative.");
+        }
+
         if (options.UploadDrainTimeoutSeconds is < 0 or > MaximumUploadDrainSeconds)
         {
             throw new ArgumentOutOfRangeException(

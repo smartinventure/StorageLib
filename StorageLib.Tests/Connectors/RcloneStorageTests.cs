@@ -354,6 +354,57 @@ public class RcloneStorageTests
         }
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CreateProcess_WithReadCache_KeepsWhatWasReadAndDownloadsSideBySide(bool isReadOnly)
+    {
+        var options = new RcloneConnectionOptions
+        {
+            RemoteName = "remote",
+            ExecutablePath = "rclone",
+            ConfigPath = "config",
+            IsReadOnly = isReadOnly,
+            UseReadCache = true,
+            WriteCacheSizeMegabytes = 5120,
+            WriteCacheMaxAgeHours = 24,
+            CacheMinimumFreeMegabytes = 2048
+        };
+
+        using var process = RcloneStorage.CreateProcess(Request(options));
+        string[] arguments = [.. process.StartInfo.ArgumentList];
+
+        Assert.AreEqual("full", ValueOf(arguments, "--vfs-cache-mode"));
+        Assert.AreEqual("8", ValueOf(arguments, "--vfs-read-chunk-streams"));
+        Assert.AreEqual("4M", ValueOf(arguments, "--vfs-read-chunk-size"));
+        Assert.AreEqual("5120M", ValueOf(arguments, "--vfs-cache-max-size"));
+        Assert.AreEqual("24h", ValueOf(arguments, "--vfs-cache-max-age"));
+        Assert.AreEqual("2048M", ValueOf(arguments, "--vfs-cache-min-free-space"));
+        Assert.AreEqual(isReadOnly, arguments.Contains("--read-only"));
+        Assert.AreEqual(!isReadOnly, arguments.Contains("--vfs-write-back"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CreateProcess_UploadDates_AreOnlyAskedForWhenWanted(bool useUploadDates)
+    {
+        var options = new RcloneConnectionOptions
+        {
+            RemoteName = "remote",
+            ExecutablePath = "rclone",
+            ConfigPath = "config",
+            UseUploadDates = useUploadDates
+        };
+
+        using var process = RcloneStorage.CreateProcess(Request(options));
+
+        Assert.AreEqual(useUploadDates, process.StartInfo.ArgumentList.Contains("--use-server-modtime"));
+    }
+
+    private static string ValueOf(string[] arguments, string name) =>
+        arguments[Array.IndexOf(arguments, name) + 1];
+
     private static RcloneProcessRequest Request(RcloneConnectionOptions options) =>
         new(options, "remote:", new RcloneEndpoint(2022, "user", "password"), null);
 }
