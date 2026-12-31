@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Renci.SshNet.Common;
 using Renci.SshNet.Sftp;
 
@@ -31,6 +32,9 @@ public sealed class FakeSftpServer
 
     /// <summary>The paths asked about with STAT or LSTAT, each one a round trip on a real server.</summary>
     public List<string> Lookups { get; } = [];
+
+    /// <summary>The blocks asked for with READ, in the order the requests were sent.</summary>
+    public ConcurrentQueue<(long Offset, int Length)> Reads { get; } = new();
 
     public void AddDirectory(string path) => Add(path, FakeSftpNode.Directory());
 

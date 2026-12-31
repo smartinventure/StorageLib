@@ -123,7 +123,7 @@ public class RcloneStorageTests
         using var process = RcloneStorage.CreateProcess(Request(options));
 
         string[] arguments = [.. process.StartInfo.ArgumentList];
-        Assert.AreEqual("1s", arguments[Array.IndexOf(arguments, "--vfs-read-wait") + 1]);
+        Assert.AreEqual("10s", arguments[Array.IndexOf(arguments, "--vfs-read-wait") + 1]);
     }
 
     [TestMethod]

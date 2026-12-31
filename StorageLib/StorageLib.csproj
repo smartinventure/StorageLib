@@ -71,6 +71,13 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
+2.5.1:
+- RcloneStorage: reading over a slow line is fast again. StorageLib asked rclone for up to 3 MB ahead in many small
+  requests; they arrived out of order, and rclone started the download over and over. On a line of 1 MB/s a file was
+  read at a quarter of that speed. Now a few blocks are asked for at a time, only for what is being read; rclone reads
+  ahead itself. Jumping in a file and closing one half read no longer wait for megabytes nobody wants.
+- SshStorage is unchanged: over a long line, reading ahead is what makes it fast.
+
 2.5.0:
 - SshStorage / RcloneStorage: requests run side by side. One connection carried everything, one request at a time,
   so while a large file was read, listing a folder or deleting had to wait for it. A storage now opens up to one

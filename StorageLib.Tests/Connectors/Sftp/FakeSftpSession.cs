@@ -126,6 +126,7 @@ public class FakeSftpSession : DispatchProxy
     private byte[] Read(object?[] args)
     {
         FakeSftpNode file = File((byte[])args[0]!);
+        _server.Reads.Enqueue(((long)(ulong)args[1]!, (int)(uint)args[2]!));
         lock (file)
         {
             long start = Math.Min((long)(ulong)args[1]!, file.Content.Length);

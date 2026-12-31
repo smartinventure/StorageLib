@@ -1,6 +1,7 @@
 ﻿using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Renci.SshNet;
+using Renci.SshNet.Sftp;
 using StorageLib.Abstractions;
 
 namespace StorageLib.Connectors;
@@ -38,6 +39,9 @@ public sealed class SshStorage : IStorage
     public string ConnectionString { get; set; } = string.Empty;
     public long MaxReadBytesPerSecond { get; set; }
     public long MaxWriteBytesPerSecond { get; set; }
+
+    /// <summary>How much of a file is asked for before a program reads it.</summary>
+    internal SftpReadAhead ReadAhead { get; init; } = SftpReadAhead.Growing;
 
     public async Task InitializeAsync(
         string connectionString,
@@ -112,7 +116,13 @@ public sealed class SshStorage : IStorage
         using IDisposable names = await _nameChanges.EnterSharedAsync(cancellationToken).ConfigureAwait(false);
         using SftpLease lease = await Connections.LeaseForFileAsync(cancellationToken).ConfigureAwait(false);
         return await Task.Run(
-            () => AddHandle(new SshFileHandle(path, lease.Client.Open(path, mode, access), !CanWrite(flags), lease.Connection), flags),
+            () =>
+            {
+                SftpFileStream file = lease.Client.Open(path, mode, access);
+                bool isReadOnly = !CanWrite(flags);
+                Stream stream = isReadOnly ? SftpBlockStream.Over(file, lease.Client, ReadAhead) : file;
+                return AddHandle(new SshFileHandle(path, stream, isReadOnly, lease.Connection), flags);
+            },
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -187,7 +197,7 @@ public sealed class SshStorage : IStorage
             async (handle, client) =>
             {
                 Stream source = handle.ReadStream ??
-                    await handle.OpenReadStreamAsync(client, cancellationToken).ConfigureAwait(false);
+                    await handle.OpenReadStreamAsync(client, ReadAhead, cancellationToken).ConfigureAwait(false);
                 return await SshHandleOperations.ReadAsync(source, offset, size, buffer, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken,

@@ -13,6 +13,7 @@ using StorageLib.Connectors;
 // reflection binding to SSH.NET's SFTP session is unavailable. SshStorage only.
 // Exit code 0 when every check passed. Each check prints PASS or FAIL; INFO lines do not count.
 const int AtomicityMoves = 300;
+const int LargeFileBytes = 5_000_000;
 const string ExpectAtomicOption = "--expect-atomic";
 const string NoLinksOption = "--no-links";
 const string ListingOption = "--listing";
@@ -52,6 +53,8 @@ else
 {
     Check(SftpSessionRequests.IsSupported, "the SFTP session binding survived Native AOT");
 }
+
+Check(SftpSessionBlockRequests.IsSupported, "asking for single blocks survived Native AOT");
 
 using IStorage storage = isRclone ? new RcloneStorage()
     : useListing ? new SshStorage(client => new SftpListingRequests(client))
@@ -119,6 +122,17 @@ await Run("delete a link to a directory", async () =>
     await storage.DeleteDirectoryAsync("/dirlink");
     Check(!Exists(Served("dirlink")), "the link is removed");
     Check(File.Exists(Path.Combine(folder, "inner.txt")), "the linked folder is intact");
+});
+
+await Run("read a large file", async () =>
+{
+    byte[] content = new byte[LargeFileBytes];
+    new Random(1).NextBytes(content);
+    File.WriteAllBytes(Served("large.bin"), content);
+    IntPtr handle = await storage.OpenAsync("/large.bin", OpenFlags.ReadOnly);
+    byte[] read = await ReadBytesAsync(handle, "/large.bin", LargeFileBytes + 1);
+    await storage.CloseAsync("/large.bin", handle);
+    Check(read.AsSpan().SequenceEqual(content), $"{read.Length} bytes are read and right");
 });
 
 await Run("read after rename", async () =>
@@ -232,7 +246,10 @@ bool IsLink(string path) => new FileInfo(path).LinkTarget is not null;
 
 bool Exists(string path) => File.Exists(path) || Directory.Exists(path) || IsLink(path);
 
-async Task<string> ReadAsync(IntPtr handle, string path, int size)
+async Task<string> ReadAsync(IntPtr handle, string path, int size) =>
+    Encoding.ASCII.GetString(await ReadBytesAsync(handle, path, size));
+
+async Task<byte[]> ReadBytesAsync(IntPtr handle, string path, int size)
 {
     IntPtr buffer = Marshal.AllocHGlobal(size);
     try
@@ -240,7 +257,7 @@ async Task<string> ReadAsync(IntPtr handle, string path, int size)
         int read = await storage.ReadAsync(path, handle, 0, size, buffer);
         byte[] bytes = new byte[read];
         Marshal.Copy(buffer, bytes, 0, read);
-        return Encoding.ASCII.GetString(bytes);
+        return bytes;
     }
     finally
     {

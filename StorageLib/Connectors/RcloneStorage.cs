@@ -13,11 +13,11 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
     private const int DrainUnreachableAttempts = 3;
 
     /// <summary>
-    /// SSH.NET asks for the blocks of a file ahead and side by side, so they reach rclone out of order. rclone waits
-    /// 20 ms for the one that is missing and then starts a new download at the wrong place; on a 100 Mbit/s line that
-    /// made a large file ten times slower. Waiting ends as soon as the missing block was served.
+    /// The blocks of a read reach rclone side by side and can overtake each other. rclone waits 20 ms for the one that
+    /// is missing and then starts a new download at the wrong place, but a remote can take seconds for a block.
+    /// <see cref="SftpBlockStream"/> never leaves one out, so this long is only waited in vain after a block failed.
     /// </summary>
-    private const string OutOfOrderReadWait = "1s";
+    private const string OutOfOrderReadWait = "10s";
 
     /// <summary>
     /// How a file is downloaded into the read cache: this many parts at once, of this size. A single download from a
@@ -467,7 +467,7 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
                 throw new InvalidOperationException($"Rclone exited before SFTP startup (exit code {process.ExitCode}).");
             }
 
-            var storage = new SshStorage();
+            var storage = new SshStorage { ReadAhead = SftpReadAhead.None };
             try
             {
                 await storage.InitializeAsync(connectionString, "/", linkedSource.Token).ConfigureAwait(false);

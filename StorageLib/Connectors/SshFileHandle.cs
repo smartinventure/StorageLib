@@ -1,4 +1,5 @@
 using Renci.SshNet;
+using Renci.SshNet.Sftp;
 
 namespace StorageLib.Connectors;
 
@@ -43,13 +44,17 @@ internal sealed class SshFileHandle : IDisposable
     /// <summary>What to read from, or null when <see cref="OpenReadStreamAsync"/> has to open it first.</summary>
     public Stream? ReadStream => IsReadOnly ? Stream : _readStream;
 
-    public async Task<Stream> OpenReadStreamAsync(SftpClient client, CancellationToken cancellationToken)
+    public async Task<Stream> OpenReadStreamAsync(
+        SftpClient client,
+        SftpReadAhead readAhead,
+        CancellationToken cancellationToken)
     {
         // By the old name it would open nothing, or the file that has the name now.
         string path = Path ?? throw new IOException(
             "The file of this SFTP handle was deleted or replaced, so it cannot be opened again to read.");
         await Stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-        _readStream = await client.OpenAsync(path, FileMode.Open, FileAccess.Read, cancellationToken).ConfigureAwait(false);
+        SftpFileStream opened = await client.OpenAsync(path, FileMode.Open, FileAccess.Read, cancellationToken).ConfigureAwait(false);
+        _readStream = SftpBlockStream.Over(opened, client, readAhead);
         return _readStream;
     }
 
