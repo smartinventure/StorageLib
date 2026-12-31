@@ -186,21 +186,12 @@ public sealed class SshStorage : IStorage
             fileHandle,
             async (handle, client) =>
             {
-                Stream source = await GetReadStreamAsync(handle, client, cancellationToken).ConfigureAwait(false);
+                Stream source = handle.ReadStream ??
+                    await handle.OpenReadStreamAsync(client, cancellationToken).ConfigureAwait(false);
                 return await SshHandleOperations.ReadAsync(source, offset, size, buffer, cancellationToken).ConfigureAwait(false);
             },
-            cancellationToken);
-
-    private async Task<Stream> GetReadStreamAsync(SshFileHandle handle, SftpClient client, CancellationToken cancellationToken)
-    {
-        if (handle.ReadStream is { } stream)
-        {
-            return stream;
-        }
-
-        using IDisposable names = await _nameChanges.EnterSharedAsync(cancellationToken).ConfigureAwait(false);
-        return await handle.OpenReadStreamAsync(client, cancellationToken).ConfigureAwait(false);
-    }
+            cancellationToken,
+            isOpeningByName: handle => handle.ReadStream is null);
 
     public Task<int> WriteAsync(
         string path,
@@ -491,7 +482,8 @@ public sealed class SshStorage : IStorage
     private async Task<TResult> AccessHandleAsync<TResult>(
         IntPtr fileHandle,
         Func<SshFileHandle, SftpClient, Task<TResult>> operation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<SshFileHandle, bool>? isOpeningByName = null)
     {
         if (!_handles.TryGetValue(fileHandle, out SshFileHandle? handle))
         {
@@ -506,6 +498,11 @@ public sealed class SshStorage : IStorage
                 throw new InvalidOperationException("The SFTP file handle is closed.");
             }
 
+            // Before the connection, as everywhere: a rename holds the names while it waits for a connection, and there
+            // may be only one.
+            using IDisposable? names = isOpeningByName?.Invoke(handle) == true
+                ? await _nameChanges.EnterSharedAsync(cancellationToken).ConfigureAwait(false)
+                : null;
             using SftpLease lease = await SftpConnectionPool.LeaseAsync(handle.Connection, cancellationToken).ConfigureAwait(false);
             return await operation(handle, lease.Client).ConfigureAwait(false);
         }

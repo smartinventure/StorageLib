@@ -80,6 +80,28 @@ public class SshStorageParallelTests
         Assert.AreEqual(1, _connectionsOpened, "It must not keep knocking.");
     }
 
+    // A file open for reading and writing is opened once more to be read, by its name, while a rename changes names.
+    [TestMethod]
+    public void MoveAsync_OnTheOnlyConnectionWhileAFileIsReopenedToRead_BothFinish()
+    {
+        using var storage = new SshStorage { BaseFolderOrContainer = "/base" };
+        storage.UseClient(SshNetInternals.CreateClient(_server));
+        IntPtr handle = storage.OpenAsync("/other.bin", OpenFlags.ReadWrite).GetAwaiter().GetResult();
+        Task<byte[]>? read = null;
+        Task? move = null;
+
+        WhileSlowFileIsRead(storage, () =>
+        {
+            read = Task.Run(() => SftpTestFiles.ReadAsync(storage, "/other.bin", handle, 0, 3));
+            Assert.IsFalse(read.Wait(Moment), "The read was meant to wait for the connection.");
+            move = Task.Run(() => storage.MoveAsync("/other.bin", "/new.bin", overwrite: false));
+            Assert.IsFalse(move.Wait(Moment), "The rename was meant to wait for the connection.");
+        });
+
+        Assert.IsTrue(Task.WaitAll([read!, move!], Patience), "They wait for each other.");
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, read!.Result);
+    }
+
     [TestMethod]
     public async Task OpenAsync_FilesOneAfterTheOther_NeedsOnlyOneMoreConnection()
     {

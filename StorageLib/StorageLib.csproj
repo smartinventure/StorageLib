@@ -16,7 +16,7 @@
     <AssemblyName>StorageLib</AssemblyName>
     <RootNamespace>StorageLib</RootNamespace>
     <!-- 2.0: BREAKING — IStorage.ReadAsync/WriteAsync now return Task<int> (bytes transferred). -->
-    <VersionPrefix>2.4</VersionPrefix>
+    <VersionPrefix>2.5</VersionPrefix>
     <VersionSuffix Condition="'$(Configuration)' == 'Debug'">dev</VersionSuffix>
     <Authors>Smart In Venture GmbH</Authors>
     <Company>Smart In Venture GmbH</Company>
@@ -71,7 +71,7 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
-Next release:
+2.5.0:
 - SshStorage / RcloneStorage: requests run side by side. One connection carried everything, one request at a time,
   so while a large file was read, listing a folder or deleting had to wait for it. A storage now opens up to one
   more connection for names (listings, lookups, deletes, renames) and up to four for file contents, each only when
@@ -79,6 +79,14 @@ Next release:
 - SshStorage / RcloneStorage: closing a file that was only read no longer waits for what was read ahead.
 - RcloneStorage: large files are read at the speed of the line. rclone restarted the download whenever blocks read
   ahead arrived out of order, which made reading about ten times slower at 100 Mbit/s.
+- RcloneConnectionOptions.UseReadCache (off by default): rclone also keeps what is read, in CacheFolder. It keeps only
+  the parts of a file that were read, notices when the file changed on the remote, and downloads a large file in
+  several parts at once. CacheMinimumFreeMegabytes sets how much of the disk stays free.
+- RcloneConnectionOptions.UseUploadDates (off by default): files on object storage such as S3 show when they were
+  uploaded, which makes large folders fast, as rclone need not ask for the original date of every file.
+- RcloneConnectionOptions.ReadFoldersAhead (off by default): once the connection is quiet for ten seconds, all folders
+  are read ahead. Only for remotes that list everything in a few requests and report their changes.
+- RcloneCacheFolder: counts the files in an unused cache folder that were never uploaded, and clears the others.
 
 2.3.2:
 - LocalStorage: SetTimesAsync sets the times of a directory on Windows too. Before, it opened the directory as a
