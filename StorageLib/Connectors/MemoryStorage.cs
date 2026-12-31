@@ -16,7 +16,9 @@ namespace StorageLib.Connectors
         private string _baseFolder = string.Empty;
         private Dictionary<string, FileObject> _memoryFiles;
         private Dictionary<string, HashSet<string>> _directoryContents;
-        private readonly object _handleLock = new object();
+        // Guards the two tables above. Every access goes through it, reading too: a plain dictionary that is read while
+        // another thread changes it can miss entries or break for good.
+        private readonly object _tableLock = new object();
         private readonly FileHandleTable _handles = new FileHandleTable();
         private readonly ILogger<MemoryStorage>? _logger;
         private bool _isDisposed;
@@ -67,7 +69,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task InitializeAsync(string connectionString, string baseFolderOrContainer, CancellationToken cancellationToken = default)
         {
-            await Task.Run(() =>
+            await RunLockedAsync(() =>
             {
                 _baseFolder = baseFolderOrContainer;
                 _memoryFiles = new Dictionary<string, FileObject>();
@@ -99,7 +101,7 @@ namespace StorageLib.Connectors
         {
             return await Task.Run(() =>
             {
-                lock (_handleLock)
+                lock (_tableLock)
                 {
                     // Normalize path to Linux-style for storage operations
                     path = PathHelper.NormalizePath(path);
@@ -484,7 +486,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<byte[]> ReadFileAsync(string path, CancellationToken cancellationToken = default)
         {
-            return await Task.Run(() =>
+            return await RunLockedAsync(() =>
             {
                 path = PathHelper.NormalizePath(path);
                 
@@ -505,7 +507,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<IEnumerable<FileObject>> ReadDirAsync(string realPath, bool readOnly = true, CancellationToken cancellationToken = default)
         {
-            return await Task.Run(() =>
+            return await RunLockedAsync(() =>
             {
                 // Normalize path first
                 realPath = PathHelper.NormalizePath(realPath);
@@ -553,7 +555,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<bool> FileExistsAsync(string filePath, CancellationToken cancellationToken = default)
         {
-            return await Task.Run(() =>
+            return await RunLockedAsync(() =>
             {
                 filePath = PathHelper.NormalizePath(filePath);
                 bool exists = _memoryFiles.ContainsKey(filePath) && !_memoryFiles[filePath].IsDirectory;
@@ -567,7 +569,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<bool> DirectoryExistsAsync(string directoryPath, CancellationToken cancellationToken = default)
         {
-            return await Task.Run(() =>
+            return await RunLockedAsync(() =>
             {
                 directoryPath = PathHelper.NormalizePath(directoryPath);
                 bool exists = _directoryContents.ContainsKey(directoryPath);
@@ -581,7 +583,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task DeleteDirectoryAsync(string path, CancellationToken cancellationToken = default)
         {
-            await Task.Run(() =>
+            await RunLockedAsync(() =>
             {
                 path = PathHelper.NormalizePath(path);
                 
@@ -617,7 +619,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task<FileObject> GetFileInfoAsync(string filePath, CancellationToken cancellationToken = default)
         {
-            return await Task.Run(() =>
+            return await RunLockedAsync(() =>
             {
                 filePath = PathHelper.NormalizePath(filePath);
                 
@@ -636,7 +638,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task DeleteAsync(string filePath, CancellationToken cancellationToken = default)
         {
-            await Task.Run(() =>
+            await RunLockedAsync(() =>
             {
                 filePath = PathHelper.NormalizePath(filePath);
                 
@@ -661,7 +663,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task MoveAsync(string sourcePath, string destinationPath, bool overwrite, CancellationToken cancellationToken = default)
         {
-            await Task.Run(() =>
+            await RunLockedAsync(() =>
             {
                 sourcePath = PathHelper.NormalizePath(sourcePath);
                 destinationPath = PathHelper.NormalizePath(destinationPath);
@@ -841,7 +843,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task CreateDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default)
         {
-            await Task.Run(() =>
+            await RunLockedAsync(() =>
             {
                 directoryPath = PathHelper.NormalizePath(directoryPath);
                 
@@ -921,7 +923,7 @@ namespace StorageLib.Connectors
             // If storage limit is set, calculate actual usage
             if (LimitStorage > 0)
             {
-                return await Task.Run(() =>
+                return await RunLockedAsync(() =>
                 {
                     long usedSpace = 0;
                     
@@ -973,7 +975,7 @@ namespace StorageLib.Connectors
         /// </summary>
         public virtual async Task SetTimesAsync(string path, DateTime accessTime, DateTime modifiedTime, CancellationToken cancellationToken = default)
         {
-            await Task.Run(() =>
+            await RunLockedAsync(() =>
             {
                 path = PathHelper.NormalizePath(path);
                 
@@ -990,6 +992,16 @@ namespace StorageLib.Connectors
                 }
             }, cancellationToken).ConfigureAwait(false);
         }
+
+        private Task RunLockedAsync(Action action, CancellationToken cancellationToken) => Task.Run(() =>
+        {
+            lock (_tableLock) { action(); }
+        }, cancellationToken);
+
+        private Task<T> RunLockedAsync<T>(Func<T> function, CancellationToken cancellationToken) => Task.Run(() =>
+        {
+            lock (_tableLock) { return function(); }
+        }, cancellationToken);
 
         /// <summary>
         /// Add a file/directory to its parent directory's contents
