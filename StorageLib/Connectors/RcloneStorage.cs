@@ -12,6 +12,13 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
     private const int DrainPollMilliseconds = 250;
     private const int DrainUnreachableAttempts = 3;
 
+    /// <summary>
+    /// SSH.NET asks for the blocks of a file ahead and side by side, so they reach rclone out of order. rclone waits
+    /// 20 ms for the one that is missing and then starts a new download at the wrong place; on a 100 Mbit/s line that
+    /// made a large file ten times slower. Waiting ends as soon as the missing block was served.
+    /// </summary>
+    private const string OutOfOrderReadWait = "1s";
+
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly ILogger<RcloneStorage>? _logger;
     private Process? _process;
@@ -303,6 +310,8 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
             startInfo.ArgumentList.Add(options.CacheFolder);
         }
 
+        startInfo.ArgumentList.Add("--vfs-read-wait");
+        startInfo.ArgumentList.Add(OutOfOrderReadWait);
         if (options.DirectoryCacheSeconds > 0)
         {
             startInfo.ArgumentList.Add("--dir-cache-time");

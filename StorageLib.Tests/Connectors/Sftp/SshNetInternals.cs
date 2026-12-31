@@ -51,7 +51,7 @@ public static class SshNetInternals
         ILogger<SshStorage>? logger)
     {
         var storage = new SshStorage(requestsFor, logger) { BaseFolderOrContainer = baseFolder };
-        typeof(SshStorage).GetField("_client", Instance)!.SetValue(storage, CreateClient(server));
+        storage.UseClient(CreateClient(server));
         return storage;
     }
 

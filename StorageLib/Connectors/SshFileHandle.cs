@@ -18,11 +18,12 @@ internal sealed class SshFileHandle : IDisposable
 
     private Stream? _readStream;
 
-    public SshFileHandle(string path, Stream stream, bool isReadOnly)
+    public SshFileHandle(string path, Stream stream, bool isReadOnly, SftpConnection connection)
     {
         Path = path;
         Stream = stream;
         IsReadOnly = isReadOnly;
+        Connection = connection;
     }
 
     /// <summary>The file's current name on the server, or null once the name was removed or taken by another file.</summary>
@@ -32,22 +33,18 @@ internal sealed class SshFileHandle : IDisposable
 
     public bool IsReadOnly { get; }
 
+    /// <summary>The connection the file is open on; its requests can only go there.</summary>
+    public SftpConnection Connection { get; }
+
     public SemaphoreSlim Lock { get; } = new(1, 1);
 
     public bool IsClosed { get; private set; }
 
-    public async Task<Stream> GetReadStreamAsync(SftpClient client, CancellationToken cancellationToken)
+    /// <summary>What to read from, or null when <see cref="OpenReadStreamAsync"/> has to open it first.</summary>
+    public Stream? ReadStream => IsReadOnly ? Stream : _readStream;
+
+    public async Task<Stream> OpenReadStreamAsync(SftpClient client, CancellationToken cancellationToken)
     {
-        if (IsReadOnly)
-        {
-            return Stream;
-        }
-
-        if (_readStream is not null)
-        {
-            return _readStream;
-        }
-
         // By the old name it would open nothing, or the file that has the name now.
         string path = Path ?? throw new IOException(
             "The file of this SFTP handle was deleted or replaced, so it cannot be opened again to read.");

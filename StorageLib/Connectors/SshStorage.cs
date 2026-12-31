@@ -11,11 +11,13 @@ namespace StorageLib.Connectors;
 public sealed class SshStorage : IStorage
 {
     private readonly ConcurrentDictionary<IntPtr, SshFileHandle> _handles = new();
-    private readonly SemaphoreSlim _clientLock = new(1, 1);
+    // Opening a file by name goes together with others, taking a name away does not: a rename in between would pass
+    // the new handle by, and a read would reopen a file by a name that has just changed.
+    private readonly SharedLock _nameChanges = new();
     private readonly ILogger<SshStorage>? _logger;
     private readonly Func<SftpClient, ISftpExactPathRequests> _requestsFor;
     private int _hasWarnedOfListingRequests;
-    private SftpClient? _client;
+    private SftpConnectionPool? _connections;
     private long _nextHandle;
     private bool _isDisposed;
     private string _baseFolder = "/";
@@ -54,7 +56,7 @@ public sealed class SshStorage : IStorage
                 throw new IOException("The SFTP connection could not be established.");
             }
 
-            _client = client;
+            _connections = new SftpConnectionPool(client, token => ConnectAsync(connectionString, token));
             ConnectionString = connectionString;
             _baseFolder = SshPath.NormalizeBase(baseFolderOrContainer);
             if (!await DirectoryExistsAsync("/", cancellationToken).ConfigureAwait(false))
@@ -65,7 +67,26 @@ public sealed class SshStorage : IStorage
         catch
         {
             client.Dispose();
-            _client = null;
+            _connections = null;
+            throw;
+        }
+    }
+
+    /// <summary>Lets tests put the storage on clients of their own; without <paramref name="connect"/> one does everything.</summary>
+    internal void UseClient(SftpClient first, Func<CancellationToken, Task<SftpClient>>? connect = null) =>
+        _connections = new SftpConnectionPool(first, connect);
+
+    private static async Task<SftpClient> ConnectAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        SftpClient client = SshConnectionFactory.Create(connectionString);
+        try
+        {
+            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
             throw;
         }
     }
@@ -88,9 +109,10 @@ public sealed class SshStorage : IStorage
             }
         }
 
-        // Opened and registered under the client lock: a rename in between would pass the new handle by.
-        return await ExecuteAsync(
-            client => AddHandle(path, client.Open(path, mode, access), flags),
+        using IDisposable names = await _nameChanges.EnterSharedAsync(cancellationToken).ConfigureAwait(false);
+        using SftpLease lease = await Connections.LeaseForFileAsync(cancellationToken).ConfigureAwait(false);
+        return await Task.Run(
+            () => AddHandle(new SshFileHandle(path, lease.Client.Open(path, mode, access), !CanWrite(flags), lease.Connection), flags),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -114,12 +136,43 @@ public sealed class SshStorage : IStorage
                 throw new InvalidOperationException("The SFTP file handle changed unexpectedly.");
             }
 
-            handle.Dispose();
+            if (handle.IsReadOnly)
+            {
+                DisposeInBackground(handle);
+            }
+            else
+            {
+                handle.Dispose();
+            }
         }
         finally
         {
             handle.Lock.Release();
         }
+    }
+
+    /// <summary>
+    /// The server confirms a close only after everything that was read ahead, which can be megabytes nobody wants any
+    /// more. Nothing depends on it for a file that was only read. The connection counts as busy until then.
+    /// </summary>
+    private void DisposeInBackground(SshFileHandle handle)
+    {
+        handle.Connection.AddLoad();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                handle.Dispose();
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Could not close an SFTP file that was only read");
+            }
+            finally
+            {
+                handle.Connection.RemoveLoad();
+            }
+        });
     }
 
     public Task<int> ReadAsync(
@@ -133,10 +186,21 @@ public sealed class SshStorage : IStorage
             fileHandle,
             async (handle, client) =>
             {
-                Stream source = await handle.GetReadStreamAsync(client, cancellationToken).ConfigureAwait(false);
+                Stream source = await GetReadStreamAsync(handle, client, cancellationToken).ConfigureAwait(false);
                 return await SshHandleOperations.ReadAsync(source, offset, size, buffer, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
+
+    private async Task<Stream> GetReadStreamAsync(SshFileHandle handle, SftpClient client, CancellationToken cancellationToken)
+    {
+        if (handle.ReadStream is { } stream)
+        {
+            return stream;
+        }
+
+        using IDisposable names = await _nameChanges.EnterSharedAsync(cancellationToken).ConfigureAwait(false);
+        return await handle.OpenReadStreamAsync(client, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<int> WriteAsync(
         string path,
@@ -209,7 +273,7 @@ public sealed class SshStorage : IStorage
     public async Task DeleteDirectoryAsync(string path, CancellationToken cancellationToken = default)
     {
         string resolved = ResolvePath(path);
-        await ExecuteAsync(client =>
+        await ChangeNamesAsync(client =>
         {
             SftpEntryOperations.DeleteDirectory(client, RequestsFor(client), resolved, cancellationToken);
             ForEachOpenHandle(handle => handle.ForgetName(resolved));
@@ -250,7 +314,7 @@ public sealed class SshStorage : IStorage
     public async Task DeleteAsync(string filePath, CancellationToken cancellationToken = default)
     {
         string path = ResolvePath(filePath);
-        await ExecuteAsync(client =>
+        await ChangeNamesAsync(client =>
         {
             if (SftpEntryOperations.DeleteFile(RequestsFor(client), path))
             {
@@ -267,7 +331,7 @@ public sealed class SshStorage : IStorage
     {
         string source = ResolvePath(sourceFilePath);
         string destination = ResolvePath(destinationFilePath);
-        await ExecuteAsync(client =>
+        await ChangeNamesAsync(client =>
         {
             bool isReplaced = SftpEntryOperations.Move(
                 client, RequestsFor(client), source, destination, overwrite, cancellationToken);
@@ -304,21 +368,13 @@ public sealed class SshStorage : IStorage
     public async Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
         await CloseAllHandlesAsync(cancellationToken).ConfigureAwait(false);
-        SftpClient? client = Interlocked.Exchange(ref _client, null);
-        if (client is null)
+        SftpConnectionPool? connections = Interlocked.Exchange(ref _connections, null);
+        if (connections is null)
         {
             return;
         }
 
-        await Task.Run(() =>
-        {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
-
-            client.Dispose();
-        }, cancellationToken).ConfigureAwait(false);
+        await Task.Run(connections.Dispose, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<long> GetTotalCapacityAsync(CancellationToken cancellationToken = default)
@@ -423,7 +479,6 @@ public sealed class SshStorage : IStorage
         finally
         {
             _isDisposed = true;
-            _clientLock.Dispose();
         }
     }
 
@@ -451,16 +506,8 @@ public sealed class SshStorage : IStorage
                 throw new InvalidOperationException("The SFTP file handle is closed.");
             }
 
-            await _clientLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                SftpClient client = _client ?? throw new InvalidOperationException("SFTP storage is not initialized.");
-                return await operation(handle, client).ConfigureAwait(false);
-            }
-            finally
-            {
-                _clientLock.Release();
-            }
+            using SftpLease lease = await SftpConnectionPool.LeaseAsync(handle.Connection, cancellationToken).ConfigureAwait(false);
+            return await operation(handle, lease.Client).ConfigureAwait(false);
         }
         finally
         {
@@ -473,17 +520,19 @@ public sealed class SshStorage : IStorage
         CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        await _clientLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            SftpClient client = _client ?? throw new InvalidOperationException("SFTP storage is not initialized.");
-            return await Task.Run(() => operation(client), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _clientLock.Release();
-        }
+        using SftpLease lease = await Connections.LeaseForNamesAsync(cancellationToken).ConfigureAwait(false);
+        return await Task.Run(() => operation(lease.Client), cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Runs an operation that takes names away or gives them to other files.</summary>
+    private async Task ChangeNamesAsync(Action<SftpClient> operation, CancellationToken cancellationToken)
+    {
+        using IDisposable names = await _nameChanges.EnterAloneAsync(cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(operation, cancellationToken).ConfigureAwait(false);
+    }
+
+    private SftpConnectionPool Connections =>
+        _connections ?? throw new InvalidOperationException("SFTP storage is not initialized.");
 
     private Task ExecuteAsync(Action<SftpClient> operation, CancellationToken cancellationToken) =>
         ExecuteAsync(client =>
@@ -515,16 +564,15 @@ public sealed class SshStorage : IStorage
 
     private static bool CanWrite(OpenFlags flags) => FuseFlags.IsWriteAccess(flags) || flags.HasFlag(OpenFlags.Create);
 
-    private IntPtr AddHandle(string path, Stream stream, OpenFlags flags)
+    private IntPtr AddHandle(SshFileHandle handle, OpenFlags flags)
     {
         try
         {
             if (flags.HasFlag(OpenFlags.Append))
             {
-                stream.Seek(0, SeekOrigin.End);
+                handle.Stream.Seek(0, SeekOrigin.End);
             }
 
-            var handle = new SshFileHandle(path, stream, !CanWrite(flags));
             IntPtr id = new(Interlocked.Increment(ref _nextHandle));
             if (!_handles.TryAdd(id, handle))
             {
@@ -535,14 +583,14 @@ public sealed class SshStorage : IStorage
         }
         catch
         {
-            stream.Dispose();
+            handle.Dispose();
             throw;
         }
     }
 
     /// <summary>
-    /// Runs <paramref name="update"/> on every open handle. Called while the client lock is held, as reads that
-    /// open a file by a handle's name are, so a read never sees a name halfway through a change.
+    /// Runs <paramref name="update"/> on every open handle. Called while names may only change here, as reads that
+    /// open a file by a handle's name wait for that, so a read never sees a name halfway through a change.
     /// </summary>
     private void ForEachOpenHandle(Action<SshFileHandle> update)
     {

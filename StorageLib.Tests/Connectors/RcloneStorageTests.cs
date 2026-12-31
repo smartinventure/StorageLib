@@ -108,6 +108,25 @@ public class RcloneStorageTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CreateProcess_AnyWriteMode_WaitsForReadsThatArriveOutOfOrder(bool useWriteCache)
+    {
+        var options = new RcloneConnectionOptions
+        {
+            RemoteName = "remote",
+            ExecutablePath = "rclone",
+            ConfigPath = "config",
+            UseWriteCache = useWriteCache
+        };
+
+        using var process = RcloneStorage.CreateProcess(Request(options));
+
+        string[] arguments = [.. process.StartInfo.ArgumentList];
+        Assert.AreEqual("1s", arguments[Array.IndexOf(arguments, "--vfs-read-wait") + 1]);
+    }
+
+    [TestMethod]
     public void CreateProcess_NoDirectoryCacheTime_KeepsRclonesDefault()
     {
         var options = new RcloneConnectionOptions

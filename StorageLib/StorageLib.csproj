@@ -71,6 +71,15 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
+Next release:
+- SshStorage / RcloneStorage: requests run side by side. One connection carried everything, one request at a time,
+  so while a large file was read, listing a folder or deleting had to wait for it. A storage now opens up to one
+  more connection for names (listings, lookups, deletes, renames) and up to four for file contents, each only when
+  the others are busy. A server that refuses more connections is used over the first one, as before.
+- SshStorage / RcloneStorage: closing a file that was only read no longer waits for what was read ahead.
+- RcloneStorage: large files are read at the speed of the line. rclone restarted the download whenever blocks read
+  ahead arrived out of order, which made reading about ten times slower at 100 Mbit/s.
+
 2.3.2:
 - LocalStorage: SetTimesAsync sets the times of a directory on Windows too. Before, it opened the directory as a
   file, which Windows refuses (UnauthorizedAccessException). Files, and other systems, are unaffected.
