@@ -6,8 +6,8 @@ namespace StorageLib.Connectors;
 
 /// <summary>
 /// A loopback port with the throwaway credentials that guard it. One rclone process is reached through
-/// two of these: the SFTP server the storage talks to, and the control interface the shutdown asks about
-/// pending uploads.
+/// two of these: the SFTP server the storage talks to, and the control interface, which is asked about
+/// pending uploads and about files changed elsewhere.
 /// </summary>
 internal sealed record RcloneEndpoint(int Port, string Username, string Password)
 {

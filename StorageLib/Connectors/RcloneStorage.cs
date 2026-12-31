@@ -7,7 +7,7 @@ namespace StorageLib.Connectors;
 /// <summary>
 /// Runs an isolated loopback-only rclone SFTP server and delegates storage operations to SSH.NET.
 /// </summary>
-public sealed class RcloneStorage : IStorage, IPendingUploadSource
+public sealed class RcloneStorage : IStorage, IPendingUploadSource, IFileInfoRefresher
 {
     private const int DrainPollMilliseconds = 250;
     private const int DrainUnreachableAttempts = 3;
@@ -101,9 +101,9 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
                 RcloneConfiguration.Validate(options);
                 string target = BuildTarget(options.RemoteName, baseFolderOrContainer);
                 var sftp = RcloneEndpoint.CreateOnFreePort();
-                // The control interface is only worth having where rclone holds files back: it is how the
-                // shutdown finds out whether anything is still waiting to go up.
-                RcloneEndpoint? remoteControl = !options.IsReadOnly && (options.UseWriteCache || options.UseReadCache)
+                // Where something can be written, the control interface tells whether anything is still waiting to go up
+                // and whether somebody else has changed a file since rclone read its folder.
+                RcloneEndpoint? remoteControl = !options.IsReadOnly
                     ? RcloneEndpoint.CreateOnFreePort()
                     : null;
                 process = CreateProcess(new RcloneProcessRequest(options, target, sftp, remoteControl));
@@ -497,6 +497,70 @@ public sealed class RcloneStorage : IStorage, IPendingUploadSource
 
         return await remoteControl.GetPendingUploadsAsync(cancellationToken).ConfigureAwait(false)
                ?? PendingUploadState.None;
+    }
+
+    /// <summary>
+    /// rclone answers questions about files from its memory of the folder, for minutes or longer. This asks the remote
+    /// about the one file, and only when that differs is the folder read again. A connection that is read-only goes on
+    /// answering from memory, as nothing can be overwritten through it.
+    /// </summary>
+    public async Task RefreshFileInfoAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(filePath);
+        SshStorage storage = GetStorage();
+        string path = filePath.Replace('\\', '/').Trim('/');
+        if (_remoteControl is not { } remoteControl || path.Length == 0)
+        {
+            return;
+        }
+
+        FileObject? remembered;
+        try
+        {
+            remembered = await storage.TryGetFileInfoAsync(filePath, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Renci.SshNet.Common.SshException exception)
+        {
+            throw new IOException($"Rclone could not say what it knows of '{filePath}'.", exception);
+        }
+
+        RcloneFileState? current = await remoteControl
+            .GetFileStateAsync(_servedTarget, path, cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (current is null)
+        {
+            // What is remembered stays: without it the whole folder would be unreadable until the remote is back.
+            throw new IOException($"The remote did not say whether '{filePath}' has changed.");
+        }
+
+        if (current.Matches(remembered))
+        {
+            return;
+        }
+
+        // A file rclone knows nothing of can be in a folder it knows nothing of either.
+        bool isReadAgain = remembered is not null
+            || await remoteControl.ForgetAsync(PathAndFoldersAbove(path), cancellationToken).ConfigureAwait(false);
+        isReadAgain = isReadAgain && await remoteControl
+            .ReadFolderAgainAsync(SshPath.GetParent(path) ?? string.Empty, cancellationToken)
+            .ConfigureAwait(false);
+        if (!isReadAgain)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new IOException($"The folder of '{filePath}' could not be read again.");
+        }
+    }
+
+    internal static IReadOnlyList<string> PathAndFoldersAbove(string path)
+    {
+        var paths = new List<string> { path };
+        for (int slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
+        {
+            paths.Add(path[..slash]);
+        }
+
+        return paths;
     }
 
     public string PendingUploadSourceName =>

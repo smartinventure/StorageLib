@@ -16,7 +16,7 @@
     <AssemblyName>StorageLib</AssemblyName>
     <RootNamespace>StorageLib</RootNamespace>
     <!-- 2.0: BREAKING — IStorage.ReadAsync/WriteAsync now return Task<int> (bytes transferred). -->
-    <VersionPrefix>2.5</VersionPrefix>
+    <VersionPrefix>2.6</VersionPrefix>
     <VersionSuffix Condition="'$(Configuration)' == 'Debug'">dev</VersionSuffix>
     <Authors>Smart In Venture GmbH</Authors>
     <Company>Smart In Venture GmbH</Company>
@@ -71,6 +71,14 @@
   <!-- Package Release Notes -->
   <PropertyGroup>
     <PackageReleaseNotes>
+2.6.0:
+- IFileInfoRefresher, implemented by RcloneStorage: RefreshFileInfoAsync makes sure the next question about a file is
+  answered with what the remote has now. rclone answers from its memory of the folder, for 5 minutes or longer, so a
+  change made elsewhere in that time stayed unseen and could be overwritten. It asks the remote for this one file; the
+  folder is only read again when something has changed. A read-only connection goes on answering from memory.
+- RcloneStorage: the control interface of rclone (loopback, with a random password) now also runs for connections that
+  write straight to the remote, and their top folder is read ahead at the start as with the others.
+
 2.5.2:
 - MemoryStorage: files created, renamed, listed or deleted at the same time are no longer lost. Only opening a file took
   a lock; the file tables could miss entries, or break for good ("Operations that change non-concurrent collections must
